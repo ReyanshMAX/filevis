@@ -9,3 +9,9 @@
 export const nodeScales = new Map<string, number>();
 export const nodeEmissive = new Map<string, number>();
 export const nodeAlphas = new Map<string, number>();
+
+export function clearInstanceOverrides(): void {
+  nodeScales.clear();
+  nodeEmissive.clear();
+  nodeAlphas.clear();
+}

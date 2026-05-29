@@ -9,6 +9,10 @@ import { handStates } from "./input/gesture-classifier";
 import { audioEngine } from "./audio/synth";
 import { wireAudio } from "./audio/wire-audio";
 import { useAtlasStore } from "./state/store";
+import { clearInstanceOverrides } from "./scene/instance-overrides";
+import { resetExplodeState } from "./animation/explode";
+import { resetCollapseState } from "./animation/collapse";
+import { tweenManager } from "./animation/tween-manager";
 
 const buttonStyle: React.CSSProperties = {
   background: "#111",
@@ -24,6 +28,7 @@ export default function App() {
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   useMouseInput(canvasWrapperRef);
 
+  const [sceneKey, setSceneKey] = useState(0);
   const [adapterType, setAdapterType] = useState<'filesystem' | 'git'>('filesystem');
   const [pathInput, setPathInput] = useState('C:\\Users\\reyan\\Desktop\\Projects');
   const [muted, setMuted] = useState(false);
@@ -73,6 +78,16 @@ export default function App() {
     });
   }, []);
 
+  async function loadAdapter(type: 'filesystem' | 'git', path: string) {
+    await setAdapter(type, { path });
+    tweenManager.cancelAll();
+    clearInstanceOverrides();
+    resetExplodeState();
+    resetCollapseState();
+    useAtlasStore.getState().resetStore();
+    setSceneKey((k) => k + 1);
+  }
+
   async function handleDebug() {
     const path =
       import.meta.env.VITE_DEBUG_PATH ?? "C:\\Users\\reyan\\Desktop\\Projects";
@@ -101,8 +116,7 @@ export default function App() {
           onChange={(e) => setPathInput(e.target.value)}
           onKeyDown={async (e) => {
             if (e.key === 'Enter') {
-              await setAdapter(adapterType, { path: pathInput });
-              window.location.reload();
+              await loadAdapter(adapterType, pathInput);
             }
           }}
           style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 8px', fontFamily: 'monospace', width: 340 }}
@@ -110,8 +124,7 @@ export default function App() {
         />
         <button
           onClick={async () => {
-            await setAdapter(adapterType, { path: pathInput });
-            window.location.reload();
+            await loadAdapter(adapterType, pathInput);
           }}
           style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 10px', fontFamily: 'monospace', cursor: 'pointer' }}
         >
@@ -196,7 +209,7 @@ export default function App() {
           style={{ width: "100%", height: "100%" }}
           gl={{ antialias: true }}
         >
-          <Scene />
+          <Scene key={sceneKey} />
         </Canvas>
       </div>
 

@@ -82,15 +82,15 @@ function isOpenPalm(lm: Landmark[]): boolean {
 }
 
 function isPinching(lm: Landmark[]): boolean {
-  return tipDist(lm, 4, 8) < 0.04;
+  return tipDist(lm, 4, 8) < 0.06;
 }
 
 function isPointing(lm: Landmark[]): boolean {
   // Index extended, middle/ring/pinky curled near their MCPs
   const indexExtended = tipDist(lm, 8, 5) > 0.10;
-  const middleCurled = dist3(lm[12], lm[9]) < 0.05;
-  const ringCurled = dist3(lm[16], lm[13]) < 0.05;
-  const pinkyCurled = dist3(lm[20], lm[17]) < 0.05;
+  const middleCurled = dist3(lm[12], lm[9]) < 0.09;
+  const ringCurled = dist3(lm[16], lm[13]) < 0.09;
+  const pinkyCurled = dist3(lm[20], lm[17]) < 0.09;
   return indexExtended && middleCurled && ringCurled && pinkyCurled;
 }
 

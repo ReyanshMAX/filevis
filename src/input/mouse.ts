@@ -42,7 +42,7 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
       // Manhattan distance from start to determine drag vs click
       const manhattanFromStart =
         Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY);
-      if (manhattanFromStart > 3) {
+      if (manhattanFromStart > 10) {
         dragState.isDragging = true;
       }
 
@@ -60,7 +60,7 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
 
     function onWheel(e: WheelEvent) {
       e.preventDefault();
-      commandBus.emit({ type: 'zoom', delta: -e.deltaY * 0.01 });
+      commandBus.emit({ type: 'zoom', delta: -e.deltaY * 0.03 });
     }
 
     function onContextMenu(e: MouseEvent) {

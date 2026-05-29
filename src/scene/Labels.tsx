@@ -16,28 +16,31 @@ export function Labels() {
         const isSelected = node.id === selectedId;
         const isHovered = node.id === hoveredId;
 
-        // Visibility: always show selected/hovered; show others only if count < 20
-        const visible = isSelected || isHovered || currentNodes.length < 20;
+        // Visibility: always show selected/hovered; show others only if count < 60
+        const visible = isSelected || isHovered || currentNodes.length < 60;
         if (!visible) return null;
 
         const dist = pos.length();
-        // Alpha fades with distance: full within 4 units, fades to 0.2 by 10
-        const alpha = Math.max(0.2, Math.min(1.0, 1.0 - (dist - 4) / 6));
+        // Alpha fades with distance: full within 5 units, fades to 0.6 by 12
+        const alpha = Math.max(0.6, Math.min(1.0, 1.0 - (dist - 5) / 7));
 
         return (
           <Html key={node.id} position={[pos.x, pos.y, pos.z]} center>
             <div
               style={{
                 fontFamily: "'JetBrains Mono', 'IBM Plex Mono', monospace",
-                fontSize: '11px',
-                fontWeight: 400,
-                letterSpacing: '0.05em',
-                color: '#C5EBF0',
-                textShadow: '0 0 4px rgba(76, 223, 233, 0.4)',
+                fontSize: '13px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                color: '#E8F9FC',
+                textShadow: '0 0 8px rgba(76, 223, 233, 0.9), 0 0 2px rgba(0,0,0,1)',
                 whiteSpace: 'nowrap',
                 pointerEvents: 'none',
                 opacity: alpha,
                 userSelect: 'none',
+                background: 'rgba(0,0,0,0.45)',
+                padding: '1px 5px',
+                borderRadius: '3px',
               }}
             >
               {node.label}

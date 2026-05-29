@@ -53,7 +53,7 @@ function TypedInstancedMesh({ nodeType }: TypedMeshProps) {
       new THREE.MeshStandardMaterial({
         color: idleColor(nodeType),
         emissive: idleColor(nodeType),
-        emissiveIntensity: 0.6,
+        emissiveIntensity: 1.4,
         metalness: 0.1,
         roughness: 0.4,
         transparent: true,

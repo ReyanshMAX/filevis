@@ -44,6 +44,7 @@ interface AtlasState {
   ) => void;
   updateCameraOrientation: (q: THREE.Quaternion) => void;
   updateCameraDistance: (d: number) => void;
+  resetStore: () => void;
 }
 
 const MAX_NODES = 200;
@@ -113,5 +114,19 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   updateCameraOrientation: (q) => set({ cameraOrientation: q }),
 
   updateCameraDistance: (d) =>
-    set({ cameraDistance: Math.max(-12, Math.min(-3, d)) }),
+    set({ cameraDistance: Math.max(-20, Math.min(-1, d)) }),
+
+  resetStore: () =>
+    set({
+      currentRootId: null,
+      currentNodes: [],
+      currentEdges: [],
+      breadcrumbs: [],
+      cache: new Map(),
+      hoveredId: null,
+      selectedId: null,
+      phase: 'idle',
+      cameraOrientation: new THREE.Quaternion(),
+      cameraDistance: -5,
+    }),
 }));

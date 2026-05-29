@@ -30,6 +30,10 @@ function sphericalFibonacci(n: number, total: number): [number, number, number] 
 
 let _running = false;
 
+export function resetExplodeState(): void {
+  _running = false;
+}
+
 export function startExplode(nodeId: string): void {
   const store = useAtlasStore.getState();
   if (store.phase !== 'idle') return;

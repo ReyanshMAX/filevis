@@ -13,6 +13,10 @@ import { audioEngine } from '../audio/synth';
 
 let _running = false;
 
+export function resetCollapseState(): void {
+  _running = false;
+}
+
 export function startCollapse(): void {
   const store = useAtlasStore.getState();
 

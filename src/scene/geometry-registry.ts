@@ -32,13 +32,13 @@ export function getGeometry(type: NodeType): THREE.BufferGeometry {
 
 /** Scale constants per RENDERING.md geometry table */
 export const NODE_SCALE: Record<NodeType, number> = {
-  folder: 0.3,
-  project: 0.3,
-  file: 0.4,
-  task: 0.4,
-  identifier: 0.15,
-  commit: 0.3,
-  function: 0.5,
-  class: 0.5,
-  branch: 0.5,
+  folder: 0.5,
+  project: 0.5,
+  file: 0.55,
+  task: 0.5,
+  identifier: 0.25,
+  commit: 0.45,
+  function: 0.6,
+  class: 0.6,
+  branch: 0.6,
 };
