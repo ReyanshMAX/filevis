@@ -7,9 +7,12 @@ use ipc::{AdapterRegistry, adapter_root, adapter_list_children, adapter_get_node
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let default_adapter = Box::new(FilesystemAdapter::new(
-        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-    ));
+    let default_root = std::env::var("ATLAS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."))
+        });
+    let default_adapter = Box::new(FilesystemAdapter::new(default_root));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

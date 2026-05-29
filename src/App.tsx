@@ -24,6 +24,7 @@ export default function App() {
   useMouseInput(canvasWrapperRef);
 
   const [adapterType, setAdapterType] = useState<'filesystem' | 'git'>('filesystem');
+  const [pathInput, setPathInput] = useState('C:\\Users\\reyan\\Desktop\\Projects');
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.7);
   const [ambientOn, setAmbientOn] = useState(true);
@@ -83,25 +84,36 @@ export default function App() {
   return (
     <>
       {/* Adapter picker — top-center */}
-      <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
+      <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 100, display: 'flex', gap: 6, alignItems: 'center' }}>
         <select
           value={adapterType}
-          onChange={async (e) => {
-            const type = e.target.value as 'filesystem' | 'git';
-            setAdapterType(type);
-            if (type === 'filesystem') {
-              await setAdapter('filesystem', { path: 'C:\\Users\\reyan\\Desktop\\Projects' });
-            } else {
-              await setAdapter('git', { path: 'C:\\Users\\reyan\\Desktop\\Projects\\filevis' });
-            }
-            // Simple reset to reload root node
-            window.location.reload();
-          }}
+          onChange={(e) => setAdapterType(e.target.value as 'filesystem' | 'git')}
           style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 8px', fontFamily: 'monospace' }}
         >
           <option value="filesystem">Filesystem</option>
           <option value="git">Git</option>
         </select>
+        <input
+          value={pathInput}
+          onChange={(e) => setPathInput(e.target.value)}
+          onKeyDown={async (e) => {
+            if (e.key === 'Enter') {
+              await setAdapter(adapterType, { path: pathInput });
+              window.location.reload();
+            }
+          }}
+          style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 8px', fontFamily: 'monospace', width: 340 }}
+          placeholder="path (Enter to load)"
+        />
+        <button
+          onClick={async () => {
+            await setAdapter(adapterType, { path: pathInput });
+            window.location.reload();
+          }}
+          style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 10px', fontFamily: 'monospace', cursor: 'pointer' }}
+        >
+          Load
+        </button>
       </div>
 
       <button
