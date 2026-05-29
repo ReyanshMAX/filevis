@@ -201,8 +201,10 @@ function useAdapterMount() {
     async function load() {
       try {
         const root = await adapterRoot();
+        console.log('[atlas] root:', root.id, root.label);
         if (cancelled) return;
         const result = await adapterListChildren(root.id);
+        console.log('[atlas] children:', result.nodes.length, result.nodes.map(n => n.label).slice(0, 5));
         if (cancelled) return;
         setCurrentLevel(root.id, result.nodes, result.edges);
       } catch (err) {

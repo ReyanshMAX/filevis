@@ -6,7 +6,7 @@ export async function adapterRoot(): Promise<Node> {
 }
 
 export async function adapterListChildren(parentId: string): Promise<AdapterResult> {
-  const raw = await invoke<AdapterResult>('adapter_list_children', { parent_id: parentId });
+  const raw = await invoke<AdapterResult>('adapter_list_children', { parentId });
   return validateAdapterResult(raw);
 }
 

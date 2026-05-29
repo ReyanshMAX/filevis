@@ -8,6 +8,7 @@ import { useHandTracking } from "./input/hands";
 import { handStates } from "./input/gesture-classifier";
 import { audioEngine } from "./audio/synth";
 import { wireAudio } from "./audio/wire-audio";
+import { useAtlasStore } from "./state/store";
 
 const buttonStyle: React.CSSProperties = {
   background: "#111",
@@ -26,6 +27,8 @@ export default function App() {
   const [adapterType, setAdapterType] = useState<'filesystem' | 'git'>('filesystem');
   const [pathInput, setPathInput] = useState('C:\\Users\\reyan\\Desktop\\Projects');
   const [muted, setMuted] = useState(false);
+  const nodeCount = useAtlasStore((s) => s.currentNodes.length);
+  const currentRootId = useAtlasStore((s) => s.currentRootId);
   const [volume, setVolume] = useState(0.7);
   const [ambientOn, setAmbientOn] = useState(true);
 
@@ -114,6 +117,11 @@ export default function App() {
         >
           Load
         </button>
+      </div>
+
+      {/* Status readout — top-left, below debug button */}
+      <div style={{ position: 'absolute', top: 44, left: 10, zIndex: 100, fontFamily: 'monospace', fontSize: 11, color: nodeCount > 0 ? '#44ff88' : '#ff6644', background: 'rgba(0,0,0,0.6)', padding: '3px 8px', pointerEvents: 'none' }}>
+        nodes: {nodeCount} {currentRootId ? `| root: ...${currentRootId.slice(-30)}` : '| no root loaded'}
       </div>
 
       <button
