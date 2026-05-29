@@ -1,0 +1,238 @@
+import { useRef, useState, useEffect, useCallback } from "react";
+import { Canvas } from "@react-three/fiber";
+import Scene from "./scene/Scene";
+import { DebugHUD } from "./scene/DebugHUD";
+import { adapterListChildren, setAdapter } from "./adapters/ipc";
+import { useMouseInput } from "./input/mouse";
+import { useHandTracking } from "./input/hands";
+import { handStates } from "./input/gesture-classifier";
+import { audioEngine } from "./audio/synth";
+import { wireAudio } from "./audio/wire-audio";
+
+const buttonStyle: React.CSSProperties = {
+  background: "#111",
+  color: "#7de8f5",
+  border: "1px solid #1a3a4a",
+  padding: "4px 10px",
+  cursor: "pointer",
+  fontFamily: "JetBrains Mono, monospace",
+  fontSize: 11,
+};
+
+export default function App() {
+  const canvasWrapperRef = useRef<HTMLDivElement>(null);
+  useMouseInput(canvasWrapperRef);
+
+  const [adapterType, setAdapterType] = useState<'filesystem' | 'git'>('filesystem');
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(0.7);
+  const [ambientOn, setAmbientOn] = useState(true);
+
+  const {
+    isActive,
+    error,
+    startTracking,
+    stopTracking,
+    videoEl,
+    detectionFps,
+    minCutoff,
+    beta,
+    setMinCutoff,
+    setBeta,
+  } = useHandTracking();
+
+  // Wire audio subscriptions once on mount
+  useEffect(() => {
+    wireAudio();
+  }, []);
+
+  // M key toggles mute
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "m" || e.key === "M") {
+        setMuted((prev) => {
+          const next = !prev;
+          audioEngine.setMuted(next);
+          return next;
+        });
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      audioEngine.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  async function handleDebug() {
+    const path =
+      import.meta.env.VITE_DEBUG_PATH ?? "C:\\Users\\reyan\\Desktop\\Projects";
+    try {
+      const result = await adapterListChildren(path);
+      console.log("[atlas] adapterListChildren result:", result);
+    } catch (err) {
+      console.error("[atlas] adapterListChildren error:", err);
+    }
+  }
+
+  return (
+    <>
+      {/* Adapter picker — top-center */}
+      <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 100 }}>
+        <select
+          value={adapterType}
+          onChange={async (e) => {
+            const type = e.target.value as 'filesystem' | 'git';
+            setAdapterType(type);
+            if (type === 'filesystem') {
+              await setAdapter('filesystem', { path: 'C:\\Users\\reyan\\Desktop\\Projects' });
+            } else {
+              await setAdapter('git', { path: 'C:\\Users\\reyan\\Desktop\\Projects\\filevis' });
+            }
+            // Simple reset to reload root node
+            window.location.reload();
+          }}
+          style={{ background: '#0a1628', color: '#4CDFE9', border: '1px solid #1A5F6F', padding: '4px 8px', fontFamily: 'monospace' }}
+        >
+          <option value="filesystem">Filesystem</option>
+          <option value="git">Git</option>
+        </select>
+      </div>
+
+      <button
+        onClick={() => { audioEngine.init(); void handleDebug(); }}
+        style={{
+          position: "absolute",
+          top: 10,
+          left: 10,
+          zIndex: 100,
+          background: "#111",
+          color: "#fff",
+          border: "1px solid #333",
+          padding: "6px 12px",
+          cursor: "pointer",
+          fontFamily: "monospace",
+          fontSize: 12,
+        }}
+      >
+        debug: list children
+      </button>
+
+      {/* Hand tracking toggle — bottom-left */}
+      <button
+        onClick={() => {
+          if (!isActive) audioEngine.init();
+          void (isActive ? stopTracking() : startTracking());
+        }}
+        style={{
+          position: "fixed",
+          bottom: 16,
+          left: 16,
+          zIndex: 100,
+          background: isActive ? "#0a2a1a" : "#111",
+          color: isActive ? "#44ff88" : "#7de8f5",
+          border: `1px solid ${isActive ? "#44ff88" : "#1a3a4a"}`,
+          padding: "6px 14px",
+          cursor: "pointer",
+          fontFamily: "JetBrains Mono, monospace",
+          fontSize: 12,
+        }}
+      >
+        {isActive ? "hand tracking: ON" : "Start hand tracking"}
+      </button>
+
+      {/* Permission / model load error */}
+      {error && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 52,
+            left: 16,
+            zIndex: 100,
+            background: "rgba(40,0,0,0.9)",
+            color: "#ff6666",
+            border: "1px solid #660000",
+            padding: "6px 12px",
+            fontFamily: "JetBrains Mono, monospace",
+            fontSize: 11,
+            maxWidth: 320,
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      <div
+        ref={canvasWrapperRef}
+        onClick={() => audioEngine.init()}
+        style={{ width: "100%", height: "100%", position: "relative" }}
+      >
+        <Canvas
+          style={{ width: "100%", height: "100%" }}
+          gl={{ antialias: true }}
+        >
+          <Scene />
+        </Canvas>
+      </div>
+
+      {/* Audio controls — bottom-right */}
+      <div
+        style={{
+          position: "absolute",
+          bottom: 10,
+          right: 10,
+          zIndex: 100,
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          alignItems: "flex-end",
+        }}
+      >
+        <button onClick={toggleMute} style={buttonStyle}>
+          {muted ? "🔇 Unmute" : "🔊 Mute (M)"}
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={volume}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setVolume(v);
+            audioEngine.setVolume(v);
+          }}
+          style={{ width: 80 }}
+        />
+        <button
+          onClick={() => {
+            audioEngine.setAmbientEnabled(!ambientOn);
+            setAmbientOn(!ambientOn);
+          }}
+          style={buttonStyle}
+        >
+          Ambient: {ambientOn ? "ON" : "OFF"}
+        </button>
+      </div>
+
+      {/* Debug HUD — outside Canvas, toggled with ~ key */}
+      <DebugHUD
+        isHandTrackingActive={isActive}
+        leftGesture={handStates[0].gesture}
+        rightGesture={handStates[1].gesture}
+        fps={detectionFps}
+        onToggle={() => void (isActive ? stopTracking() : startTracking())}
+        videoEl={videoEl}
+        minCutoff={minCutoff}
+        beta={beta}
+        onMinCutoffChange={setMinCutoff}
+        onBetaChange={setBeta}
+      />
+    </>
+  );
+}
