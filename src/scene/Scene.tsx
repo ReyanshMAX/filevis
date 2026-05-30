@@ -1,4 +1,4 @@
-import { useEffect, useRef, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
@@ -74,14 +74,44 @@ function useLayoutSim() {
   const currentEdges = useAtlasStore((s) => s.currentEdges);
   const simRef = useRef<AnySimulation>(null);
 
-  useEffect(() => {
+  // Seed positionsMap synchronously before the first rAF tick so Nodes.tsx
+  // useFrame never sees an empty map after currentNodes changes.
+  useLayoutEffect(() => {
     if (currentNodes.length === 0) {
       positionsMap.clear();
       return;
     }
 
-    // Build sim nodes, seeding existing positionsMap entries when present
-    // (so explode.ts can pre-seed child positions at parent location before sim starts).
+    const simNodes: SimNode[] = currentNodes.map((n) => {
+      const existing = positionsMap.get(n.id);
+      if (existing) {
+        return { id: n.id, x: existing.x, y: existing.y, z: existing.z };
+      }
+      return { id: n.id };
+    });
+
+    const needsInit = simNodes.filter(
+      (sn) => sn.x === undefined || sn.y === undefined || sn.z === undefined,
+    );
+    initNodePositions(needsInit);
+
+    for (const sn of simNodes) {
+      const vec = positionsMap.get(sn.id);
+      if (vec) {
+        vec.set(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0);
+      } else {
+        positionsMap.set(sn.id, new THREE.Vector3(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0));
+      }
+    }
+    // DEBUG: log first 3 positions to verify sphere seeding
+    const sample = [...positionsMap.entries()].slice(0, 3);
+    console.log('[atlas] positionsMap seeded', positionsMap.size, 'entries. Sample:', sample.map(([id, v]) => `${id.slice(-15)}: (${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)})`));
+  }, [currentNodes]);
+
+  // Run the force simulation loop (async RAF — started after positions are already seeded).
+  useEffect(() => {
+    if (currentNodes.length === 0) return;
+
     // SPEC-DEFER: d3-force-3d sim re-initializes node objects; we seed x/y/z from map.
     const simNodes: SimNode[] = currentNodes.map((n) => {
       const existing = positionsMap.get(n.id);
@@ -91,25 +121,6 @@ function useLayoutSim() {
       return { id: n.id };
     });
 
-    // Random-seed only nodes that weren't already in positionsMap
-    const needsInit = simNodes.filter(
-      (sn) => sn.x === undefined || sn.y === undefined || sn.z === undefined,
-    );
-    initNodePositions(needsInit);
-
-    // Seed positionsMap immediately so first frame has valid positions
-    for (const sn of simNodes) {
-      const vec = positionsMap.get(sn.id);
-      if (vec) {
-        vec.set(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0);
-      } else {
-        positionsMap.set(
-          sn.id,
-          new THREE.Vector3(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0),
-        );
-      }
-    }
-
     const simLinks: SimLink[] = currentEdges.map((e) => ({
       source: e.source,
       target: e.target,
@@ -118,7 +129,6 @@ function useLayoutSim() {
     const sim = createSimulation(simNodes, simLinks);
     simRef.current = sim;
 
-    // Work-budget: tick sim up to 16ms per animation frame
     let rafId: number;
     let running = true;
 
@@ -129,25 +139,19 @@ function useLayoutSim() {
       const s = simRef.current as any;
       if (!s) return;
 
-      // Tick until budget exhausted or alpha < threshold
       while (performance.now() - start < 16 && s.alpha() > 0.0005) {
         s.tick();
       }
 
-      // Write positions to shared map
       for (const sn of simNodes) {
         const vec = positionsMap.get(sn.id);
         if (vec) {
           vec.set(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0);
         } else {
-          positionsMap.set(
-            sn.id,
-            new THREE.Vector3(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0),
-          );
+          positionsMap.set(sn.id, new THREE.Vector3(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0));
         }
       }
 
-      // Expose alpha so TweenUpdater can gate settling → idle
       _simAlphaRef.current = s.alpha();
 
       if (s.alpha() > 0.0005) {
@@ -277,8 +281,8 @@ export default function Scene() {
 
       <Background />
 
-      {/* Depth fog: color matches background center, near=4 far=14 */}
-      <fog attach="fog" args={['#050810', 4, 14]} />
+      {/* Depth fog: color matches background center, near=4 far=22 */}
+      <fog attach="fog" args={['#050810', 4, 22]} />
 
       {/* World group: rotated by Camera.tsx to simulate camera rotation */}
       <group ref={worldRef}>

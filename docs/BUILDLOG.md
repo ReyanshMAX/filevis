@@ -59,3 +59,28 @@ Session log. Append entries per phase; do not edit previous entries.
 ### Verification
 - `cargo check` — passes, 0 errors (1 pre-existing `Adapter::name` unused warning)
 - `npm run typecheck` — passes, 0 errors
+
+---
+
+## Phase 11 — Voice Navigation (2026-05-29)
+
+### Files created
+- `src/input/voice-nav.ts` — `useVoiceNav()` hook (Space-bar toggle, SpeechRecognition lifecycle, re-create on each start) + `resolveVoiceCommand()` (Groq `llama-3.1-8b-instant` lookup → `commandBus.emit({ type: 'select', nodeId })`).
+- `src/scene/VoiceNavIndicator.tsx` — fixed bottom-center UI; pulsing cyan dot + "listening..." when active; dim dot + "voice: space" when idle; renders nothing when `supported === false`.
+- `.env.example` — `VITE_GROQ_API_KEY=your_groq_api_key_here`.
+
+### Modified files
+- `package.json` — `groq-sdk` added to `dependencies` via `npm install groq-sdk` (resolved to latest stable).
+- `src/App.tsx` — imported `useVoiceNav` and `VoiceNavIndicator`; called hook after `useHandTracking`; rendered `<VoiceNavIndicator>` alongside fixed UI elements.
+- `docs/BUILDPLAN.md` — items 11.1–11.9 marked `[x]`; 11.10 left open (requires manual runtime test).
+
+### Design decisions / deviations from spec
+- **SpeechRecognition types**: TypeScript's `lib.dom.d.ts` ships `SpeechRecognition` but `window.SpeechRecognition` is not declared as a constructor on `Window`. Declared a local `SpeechRecognitionInstance` interface plus a `SpeechRecognitionCtor` type; `window.SpeechRecognition ?? window.webkitSpeechRecognition` resolved via those types. No SPEC-DEFER required — purely a TS typing workaround.
+- **`dangerouslyAllowBrowser: true`**: Groq SDK (Stainless-generated) refuses to instantiate in browser/WebView environments without this flag. Passed on every `new Groq(...)` call in `resolveVoiceCommand`. Spec did not mention this; baked in proactively to prevent silent runtime failure.
+- **Space + input field guard**: Added `HTMLInputElement | HTMLTextAreaElement` early-return in the Space keydown handler. This prevents the voice toggle firing while the user types a path in the path input. Spec noted Space's scroll-suppression caveat but did not include this guard; it is strictly additive and does not conflict with any spec requirement.
+- **`useEffect` dependency on `SpeechRecognitionCtor`**: Value is derived from `window` on hook render — it is stable (either null or the Ctor function, constant for the session), so the dependency array is stable. No spurious re-registrations.
+
+### Verification
+- `npm install groq-sdk` — succeeded, 1 package added, 0 vulnerabilities.
+- `npm run typecheck` — passes, 0 errors.
+- Runtime path (SpeechRecognition availability, Groq API call, select→explode wiring) unverified in this session — requires running Tauri window with a real `VITE_GROQ_API_KEY` in `.env`. Manual acceptance (11.10) pending.

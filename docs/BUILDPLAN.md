@@ -221,6 +221,25 @@ If a design decision arises that isn't covered in the docs, stop. Either ask, or
 
 ---
 
+## Phase 11 — Voice Navigation
+
+**Spec docs to load:** VOICE_NAV_SPEC.md, INTERACTION.md, ARCHITECTURE.md
+
+- [x] 11.1 — Install `groq-sdk` npm package. Add to `dependencies` in `package.json`. Verify `npm install` succeeds and `npm run typecheck` still passes.
+- [x] 11.2 — Add `.env.example` at repo root with `VITE_GROQ_API_KEY=your_groq_api_key_here`. Add `.env` to `.gitignore` if not already present. Create local `.env` with a real key.
+- [x] 11.3 — Create `src/input/voice-nav.ts`. Implement `SpeechRecognition` lifecycle (feature-detect, configure `continuous=false`, `interimResults=false`, `lang='en-US'`, re-create each start). Implement `resolveVoiceCommand(transcript, nodes)` that calls Groq with the prompt template from VOICE_NAV_SPEC.md and emits `select` on match.
+- [x] 11.4 — Implement `useVoiceNav()` hook in `src/input/voice-nav.ts`. Registers Space bar keydown listener (`e.preventDefault()` to suppress scroll). Toggles `listening` state. Wires `result` / `error` / `onend` events. Returns `{ listening, supported }`.
+- [x] 11.5 — Create `src/scene/VoiceNavIndicator.tsx`. Fixed bottom-center position. Renders pulsing cyan dot + "listening..." when active; dim dot + "voice: Space" hint when idle; nothing when `supported === false`. Atlas palette only (`#4CDFE9`, `#0a1628`, JetBrains Mono).
+- [x] 11.6 — Wire `useVoiceNav()` into `App.tsx`. Import hook and component. Destructure `{ listening, supported }`. Render `<VoiceNavIndicator>` in the JSX tree. Do not touch existing hotkey handlers.
+- [x] 11.7 — Wire Groq lookup to command bus emit: confirm that `commandBus.emit({ type: 'select', nodeId: node.id })` fires in `resolveVoiceCommand` on a confirmed label match. Confirm NO_MATCH and error paths return silently.
+- [x] 11.8 — Add `.env.example` entry for `VITE_GROQ_API_KEY` and verify `import.meta.env.VITE_GROQ_API_KEY` is accessible at runtime in the Vite/Tauri build (check `vite.config.ts` — no extra config should be needed for `VITE_` prefixed vars).
+- [x] 11.9 — `npm run typecheck` passes with 0 errors. `npm run lint` passes.
+- [ ] 11.10 — Manual acceptance: press Space, say "open [visible node name]", confirm explode animation triggers on the correct node. Press Space again mid-silence, confirm listening stops. Test with an unrecognised phrase, confirm nothing happens.
+
+**Acceptance:** `npm run typecheck` passes. Manual test in running Tauri window: Space toggles indicator, voice command triggers correct node explode, no-match is silent.
+
+---
+
 ## After v1 (post-MVP candidates)
 
 Surface to user before starting any of these:

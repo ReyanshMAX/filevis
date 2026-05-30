@@ -13,6 +13,8 @@ import { clearInstanceOverrides } from "./scene/instance-overrides";
 import { resetExplodeState } from "./animation/explode";
 import { resetCollapseState } from "./animation/collapse";
 import { tweenManager } from "./animation/tween-manager";
+import { useVoiceNav } from "./input/voice-nav";
+import VoiceNavIndicator from "./scene/VoiceNavIndicator";
 
 const buttonStyle: React.CSSProperties = {
   background: "#111",
@@ -30,12 +32,14 @@ export default function App() {
 
   const [sceneKey, setSceneKey] = useState(0);
   const [adapterType, setAdapterType] = useState<'filesystem' | 'git'>('filesystem');
-  const [pathInput, setPathInput] = useState('C:\\Users\\reyan\\Desktop\\Projects');
+  const [pathInput, setPathInput] = useState('C:\\Users\\reyan\\Desktop');
   const [muted, setMuted] = useState(false);
   const nodeCount = useAtlasStore((s) => s.currentNodes.length);
   const currentRootId = useAtlasStore((s) => s.currentRootId);
   const [volume, setVolume] = useState(0.7);
   const [ambientOn, setAmbientOn] = useState(true);
+
+  const { listening, supported } = useVoiceNav();
 
   const {
     isActive,
@@ -79,7 +83,12 @@ export default function App() {
   }, []);
 
   async function loadAdapter(type: 'filesystem' | 'git', path: string) {
-    await setAdapter(type, { path });
+    try {
+      await setAdapter(type, { path });
+    } catch {
+      // Not running inside Tauri — IPC unavailable, nothing to load.
+      return;
+    }
     tweenManager.cancelAll();
     clearInstanceOverrides();
     resetExplodeState();
@@ -87,6 +96,13 @@ export default function App() {
     useAtlasStore.getState().resetStore();
     setSceneKey((k) => k + 1);
   }
+
+  // Auto-load the default path on mount so the user sees their directory
+  // immediately without having to press Load.
+  useEffect(() => {
+    void loadAdapter(adapterType, pathInput);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // intentionally empty — run once on mount only
 
   async function handleDebug() {
     const path =
@@ -212,6 +228,8 @@ export default function App() {
           <Scene key={sceneKey} />
         </Canvas>
       </div>
+
+      <VoiceNavIndicator listening={listening} supported={supported} />
 
       {/* Audio controls — bottom-right */}
       <div

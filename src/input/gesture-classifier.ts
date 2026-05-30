@@ -88,9 +88,9 @@ function isPinching(lm: Landmark[]): boolean {
 function isPointing(lm: Landmark[]): boolean {
   // Index extended, middle/ring/pinky curled near their MCPs
   const indexExtended = tipDist(lm, 8, 5) > 0.10;
-  const middleCurled = dist3(lm[12], lm[9]) < 0.09;
-  const ringCurled = dist3(lm[16], lm[13]) < 0.09;
-  const pinkyCurled = dist3(lm[20], lm[17]) < 0.09;
+  const middleCurled = dist3(lm[12], lm[9]) < 0.13;
+  const ringCurled = dist3(lm[16], lm[13]) < 0.13;
+  const pinkyCurled = dist3(lm[20], lm[17]) < 0.13;
   return indexExtended && middleCurled && ringCurled && pinkyCurled;
 }
 
@@ -279,15 +279,8 @@ export function processGestureFrame(frame: GestureFrame): void {
 
     if (raw === 'pinching') {
       handPhases[h] = 'pinching';
-      const tip = lm[8];
-      const hitId = findNodeAtScreenPoint(tip.x, tip.y);
-
-      // Hover on pinch entry
-      if (hitId !== hoveredByHand[h]) {
-        commandBus.emit({ type: 'hover', nodeId: hitId });
-        hoveredByHand[h] = hitId;
-      }
-
+      // Don't raycast while pinching: index tip is pressed to thumb and no
+      // longer points at anything useful. Preserve the hover set by pointing.
       pinchActive[h] = true;
     } else if (pinchActive[h]) {
       // Pinch released — fire select if cooldown clear

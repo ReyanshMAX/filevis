@@ -42,7 +42,7 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
       // Manhattan distance from start to determine drag vs click
       const manhattanFromStart =
         Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY);
-      if (manhattanFromStart > 10) {
+      if (manhattanFromStart > 25) {
         dragState.isDragging = true;
       }
 
