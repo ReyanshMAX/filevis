@@ -61,7 +61,7 @@ export function createSimulation(nodes: SimNode[], links: SimLink[]) {
   const sim = (forceSimulation as any)(nodes)
     .numDimensions(3)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('charge', (forceManyBody as any)().strength(-30))
+    .force('charge', (forceManyBody as any)().strength(-30).distanceMin(0.5).distanceMax(12))
     .force(
       'link',
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -13,8 +13,7 @@ interface CameraProps {
  *
  * Camera sits at (0, 0, cameraDistance) and always looks at the origin.
  * Nodes are on a sphere of radius 5 centered at origin. With the camera
- * at z = -5 (default), the camera is inside the node sphere — the
- * "inside the structure" feel from the spec.
+ * at z = 8 (default), the camera is outside the sphere looking inward.
  *
  * World group rotation is applied by mutating worldRef.current.quaternion,
  * which avoids creating Zustand-driven re-renders at 60fps.
@@ -47,7 +46,7 @@ export default function Camera({ worldRef }: CameraProps) {
     const unsubZoom = commandBus.subscribe((cmd) => {
       if (cmd.type === 'zoom') {
         const store = useAtlasStore.getState();
-        store.updateCameraDistance(store.cameraDistance + cmd.delta * 0.5);
+        store.updateCameraDistance(store.cameraDistance - cmd.delta * 0.5);
       }
     });
 

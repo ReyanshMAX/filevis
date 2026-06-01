@@ -103,9 +103,6 @@ function useLayoutSim() {
         positionsMap.set(sn.id, new THREE.Vector3(sn.x ?? 0, sn.y ?? 0, sn.z ?? 0));
       }
     }
-    // DEBUG: log first 3 positions to verify sphere seeding
-    const sample = [...positionsMap.entries()].slice(0, 3);
-    console.log('[atlas] positionsMap seeded', positionsMap.size, 'entries. Sample:', sample.map(([id, v]) => `${id.slice(-15)}: (${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)})`));
   }, [currentNodes]);
 
   // Run the force simulation loop (async RAF — started after positions are already seeded).
@@ -205,10 +202,8 @@ function useAdapterMount() {
     async function load() {
       try {
         const root = await adapterRoot();
-        console.log('[atlas] root:', root.id, root.label);
         if (cancelled) return;
         const result = await adapterListChildren(root.id);
-        console.log('[atlas] children:', result.nodes.length, result.nodes.map(n => n.label).slice(0, 5));
         if (cancelled) return;
         setCurrentLevel(root.id, result.nodes, result.edges);
       } catch (err) {
@@ -261,7 +256,7 @@ export default function Scene() {
     <>
       <PerspectiveCamera
         makeDefault
-        position={[0, 0, -5]}
+        position={[0, 0, 8]}
         fov={95}
         near={0.1}
         far={100}
@@ -281,8 +276,19 @@ export default function Scene() {
 
       <Background />
 
-      {/* Depth fog: color matches background center, near=4 far=22 */}
-      <fog attach="fog" args={['#050810', 4, 22]} />
+      {/* Depth fog: color matches background center, near=6 far=25 */}
+      <fog attach="fog" args={['#050810', 6, 25]} />
+
+      {/* DIAGNOSTIC: fixed spheres at known world positions — remove after diagnosis */}
+      {/* Red at origin [0,0,0] should be screen-center; Green at [3,0,0] should be screen-right */}
+      <mesh position={[0, 0, 0]}>
+        <sphereGeometry args={[0.3, 16, 8]} />
+        <meshStandardMaterial color="red" emissive="red" emissiveIntensity={2} />
+      </mesh>
+      <mesh position={[3, 0, 0]}>
+        <sphereGeometry args={[0.3, 16, 8]} />
+        <meshStandardMaterial color="lime" emissive="lime" emissiveIntensity={2} />
+      </mesh>
 
       {/* World group: rotated by Camera.tsx to simulate camera rotation */}
       <group ref={worldRef}>

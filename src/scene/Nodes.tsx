@@ -99,12 +99,12 @@ function TypedInstancedMesh({ nodeType }: TypedMeshProps) {
       // Per-instance alpha from animation overrides (default 1.0 = fully visible)
       const alpha = nodeAlphas.get(node.id) ?? 1.0;
 
-      if (pos && alpha >= 0.01 && scaleMult > 0) {
+      if (pos && isFinite(pos.x) && isFinite(pos.y) && isFinite(pos.z) && alpha >= 0.01 && scaleMult > 0) {
         const effectiveScale = scale * scaleMult;
         tempMatrix.makeScale(effectiveScale, effectiveScale, effectiveScale);
         tempMatrix.setPosition(pos.x, pos.y, pos.z);
       } else {
-        // Hide: not yet positioned, faded out, or zeroed by animation
+        // Hide: not yet positioned, faded out, zeroed by animation, or NaN from sim divergence
         tempMatrix.makeScale(0, 0, 0);
       }
       mesh.setMatrixAt(i, tempMatrix);

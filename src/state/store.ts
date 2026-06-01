@@ -72,7 +72,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   selectedId: null,
   phase: 'idle',
   cameraOrientation: new THREE.Quaternion(),
-  cameraDistance: -5,
+  cameraDistance: 8,
   adapterName: 'filesystem',
 
   setCurrentLevel: (rootId, nodes, edges) =>
@@ -114,7 +114,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   updateCameraOrientation: (q) => set({ cameraOrientation: q }),
 
   updateCameraDistance: (d) =>
-    set({ cameraDistance: Math.max(-20, Math.min(-1, d)) }),
+    set({ cameraDistance: Math.max(2, Math.min(30, d)) }),
 
   resetStore: () =>
     set({
@@ -127,6 +127,6 @@ export const useAtlasStore = create<AtlasState>((set) => ({
       selectedId: null,
       phase: 'idle',
       cameraOrientation: new THREE.Quaternion(),
-      cameraDistance: -5,
+      cameraDistance: 8,
     }),
 }));
