@@ -131,14 +131,23 @@ async function _runExplode(nodeId: string): Promise<void> {
   const cappedChildren = useAtlasStore.getState().currentNodes;
   const total = cappedChildren.length;
 
-  // Seed children into positionsMap at parent position BEFORE sim starts.
-  // useLayoutSim will initialize missing entries randomly; we pre-populate here
-  // so it reads our positions instead. See SPEC-DEFER note in useLayoutSim.
+  // Seed children into positionsMap at parent position + small Fibonacci offset.
+  // Seeding all children at the exact same point would give d3-force-3d coincident
+  // nodes with no symmetry to break, potentially causing NaN forces.  A 0.5-unit
+  // Fibonacci-sphere offset gives each child a distinct start position so the sim
+  // separates them correctly.  useLayoutSim reads these positions on the next
+  // useLayoutEffect flush and will not re-init them (existing entries are preserved).
+  const BURST_SEED_RADIUS = 0.5;
   for (let i = 0; i < total; i++) {
     const child = cappedChildren[i];
+    const [dx, dy, dz] = sphericalFibonacci(i, Math.max(total, 1));
     positionsMap.set(
       child.id,
-      new THREE.Vector3(parentPos.x, parentPos.y, parentPos.z),
+      new THREE.Vector3(
+        parentPos.x + dx * BURST_SEED_RADIUS,
+        parentPos.y + dy * BURST_SEED_RADIUS,
+        parentPos.z + dz * BURST_SEED_RADIUS,
+      ),
     );
     // Init alpha=0 for fade-in
     nodeAlphas.set(child.id, 0);
@@ -151,11 +160,8 @@ async function _runExplode(nodeId: string): Promise<void> {
     const child = cappedChildren[i];
     const staggerMs = i * 10;
 
-    // Compute burst direction using Fibonacci sphere
-    const [dx, dy, dz] = sphericalFibonacci(i, total);
-
-    // Schedule staggered spawn
-    scheduleChildSpawn(child.id, staggerMs, dx, dy, dz);
+    // Schedule staggered spawn (burst direction already applied to initial position above)
+    scheduleChildSpawn(child.id, staggerMs);
   }
 
   // Camera slerp toward centroid of children (computed from pre-seeded parent pos)
@@ -180,9 +186,6 @@ async function _runExplode(nodeId: string): Promise<void> {
 function scheduleChildSpawn(
   childId: string,
   staggerMs: number,
-  _dx: number,
-  _dy: number,
-  _dz: number,
 ): void {
   // Alpha fade-in
   const alphaObj = { val: 0 };
