@@ -279,17 +279,6 @@ export default function Scene() {
       {/* Depth fog: color matches background center, near=6 far=25 */}
       <fog attach="fog" args={['#050810', 6, 25]} />
 
-      {/* DIAGNOSTIC: fixed spheres at known world positions — remove after diagnosis */}
-      {/* Red at origin [0,0,0] should be screen-center; Green at [3,0,0] should be screen-right */}
-      <mesh position={[0, 0, 0]}>
-        <sphereGeometry args={[0.3, 16, 8]} />
-        <meshStandardMaterial color="red" emissive="red" emissiveIntensity={2} />
-      </mesh>
-      <mesh position={[3, 0, 0]}>
-        <sphereGeometry args={[0.3, 16, 8]} />
-        <meshStandardMaterial color="lime" emissive="lime" emissiveIntensity={2} />
-      </mesh>
-
       {/* World group: rotated by Camera.tsx to simulate camera rotation */}
       <group ref={worldRef}>
         <Nodes />

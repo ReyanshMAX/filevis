@@ -59,6 +59,11 @@ export default function Camera({ worldRef }: CameraProps) {
   useFrame(() => {
     const av = angularVelocity.current;
 
+    // Sync from store each frame so tween-driven orientation changes (explode/collapse
+    // camera slerp) are picked up and applied to the world group.  When the user is
+    // actively rotating, the velocity branch below composites on top of this.
+    orientationRef.current.copy(useAtlasStore.getState().cameraOrientation);
+
     // Compose delta rotation from angular velocity
     if (Math.abs(av.x) > 0.00001 || Math.abs(av.y) > 0.00001) {
       deltaQ.current

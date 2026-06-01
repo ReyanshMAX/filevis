@@ -210,13 +210,18 @@ function scheduleChildSpawn(
 }
 
 function _slerpCameraToward(targetPos: THREE.Vector3, durationMs: number): void {
+  // Guard: zero-length targetPos would produce a NaN quaternion.
+  if (targetPos.lengthSq() < 0.0001) return;
+
   const store = useAtlasStore.getState();
   const startQ = store.cameraOrientation.clone();
 
-  // Build a quaternion that rotates world so targetPos faces the camera (toward -Z)
+  // Build a quaternion that rotates the world group so the selected node faces the camera.
+  // Camera is at +Z; we want Q such that Q * targetDir = (0,0,1).
+  // setFromUnitVectors(a, b) builds R where R*a = b, so R = setFromUnitVectors(targetDir, +Z).
   const targetDir = targetPos.clone().normalize();
-  const worldForward = new THREE.Vector3(0, 0, -1);
-  const targetQ = new THREE.Quaternion().setFromUnitVectors(worldForward, targetDir);
+  const towardCamera = new THREE.Vector3(0, 0, 1);
+  const targetQ = new THREE.Quaternion().setFromUnitVectors(targetDir, towardCamera);
 
   const slerpObj = { t: 0 };
   const scratchQ = new THREE.Quaternion();
