@@ -294,8 +294,12 @@ export default function Scene() {
       <group ref={worldRef}>
         <Nodes />
         <Edges />
-        <Labels />
       </group>
+
+      {/* Labels are rendered as a DOM overlay outside the world group so they
+          compute their own screen-space projection instead of relying on
+          drei's Html, which pins to [0,0] when size is 0 on init. */}
+      <Labels worldRef={worldRef} />
 
       {/* Post-processing effects: Bloom + ChromaticAberration + Vignette */}
       <PostFX />
