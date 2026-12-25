@@ -181,3 +181,35 @@ stayed invisible even with valid positions. `TweenManager` now owns its groups.
 `.env` was removed from every commit on all branches and `main` was force-pushed. A fresh clone contains
 no trace. GitHub may still serve the old commits by SHA to people with repo access, so the key must be
 rotated.
+
+---
+
+## Revival — Review fixes, web bundle, packaged app (2026-12-25)
+
+An independent review of the rebuilt core reported 10 bugs, 5 of them reproduced against the real modules.
+All were fixed. The worst: one arrow-key press span the scene about 152 degrees instead of 17, and Back
+stopped working if you pressed Escape while a slow folder was opening.
+
+### Decisions
+- `AdapterResult.edges` became `total`. The frontend never read edges, and for a 100,000-entry folder they
+  were 17 of 43 MB. Rust now returns at most 5,000 children plus the real count.
+- Search budget raised from 5,000 to 15,000 nodes, plus 3,000 for each folder opened by hand. Folders over
+  2,000 entries are indexed only when opened.
+- `set_adapter` calls are numbered, so a slow one cannot replace a newer one.
+- Tauri CSP: added `ipc:` and `http://ipc.localhost` to `connect-src`, and `font-src 'self' data:`. Blocked
+  fonts showed up only in the packaged app.
+
+### Measured
+| | |
+|---|---|
+| `scripts/journey.js`, browser | 24 of 24 |
+| `scripts/demo-check.js`, production bundle, fresh context | 8 of 8, no outside hosts contacted |
+| Web bundle | about 365 kB of JS gzipped, plus 64 kB for the sample project; no key or personal strings |
+| Packaged app, home folder and `atlas-sample` | 10 of 10; 61 fps with 40 nodes, while indexing, and with 201 nodes |
+| Installer / executable | 3.0 MB / 10.8 MB |
+| Rust | 20 tests pass, clippy clean |
+
+### Known gaps
+- Hand tracking has not been tested. Release builds hide it.
+- Audio plays without errors but nobody has listened to it.
+- three.js logs one deprecation warning (`THREE.Clock`), from react-three-fiber.

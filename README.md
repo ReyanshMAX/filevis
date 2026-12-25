@@ -48,13 +48,13 @@ To rebuild the sample project after editing it: `node scripts/build-sample-tree.
 
 Works, and was tested on Windows 11:
 
-- The full journey in a browser and in the desktop app: load, turn, zoom, open two levels, go back, preview, search, empty folder
+- The full journey in a browser, and in the packaged desktop app on real files: load, turn, zoom, open two levels, go back, preview, search, empty folder
 - 60 fps with 201 nodes on Intel integrated graphics
 
 Limits:
 
 - A folder shows at most 200 items. Search still finds the rest.
-- Search indexes the first 5,000 items under the folder you opened.
+- Search covers about the first 15,000 items under the folder you opened, and says so when it has not seen everything. Opening a folder extends it from there. It skips folders with more than 2,000 items, and ones like `node_modules`, until you open them.
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
@@ -68,5 +68,5 @@ Atlas was started on 28 May 2026 and stopped on 1 June with no nodes visible on 
 - Rebuilt loading, level transitions, camera, labels and edges.
 - Added search, file previews, path links, and size and recency encoding.
 - Added the browser demo and its sample project.
-- Rewrote the Rust backend's error handling and added 19 tests.
+- Rewrote the Rust backend's error handling and added 20 tests.
 - Removed voice navigation, which depended on a third-party API key.

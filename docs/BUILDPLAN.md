@@ -211,11 +211,11 @@ If a design decision arises that isn't covered in the docs, stop. Either ask, or
 **Spec docs to load:** all
 
 - [x] 10.1 — Build production binary with `npm run tauri build`. Verify it runs. *(tauri dev build: 380 crates, 0 errors, atlas.exe launched successfully)*
-- [ ] 10.2 — Test full user journey on each phase's acceptance criteria, top to bottom. *(requires user to interact with the running Tauri window)*
+- [ ] 10.2 — Test full user journey on each phase's acceptance criteria, top to bottom. *(requires user to interact with the running Tauri window)* *(2026-12-25: mouse, keyboard and search pass in the packaged app; hand tracking and audio still to do)*
 - [ ] 10.3 — Fix any visual regressions or input bugs surfaced.
 - [x] 10.4 — Write a one-page README.md at repo root: what Atlas is, how to run dev, how to build.
 - [x] 10.5 — Confirm CSP and permissions are correct in the production build. *(CSP configured in tauri.conf.json per ENV.md)*
-- [ ] 10.6 — Bundle size check: target <15MB compressed. *(pending production build)
+- [x] 10.6 — Bundle size check: target <15MB compressed. *(2026-12-25: installer 3.0 MB)*
 
 **Acceptance:** Production binary runs the full v1 feature set. Mark `[x]` and log final build size + any open issues.
 
@@ -234,7 +234,7 @@ If a design decision arises that isn't covered in the docs, stop. Either ask, or
 - [x] 11.7 — Wire Groq lookup to command bus emit: confirm that `commandBus.emit({ type: 'select', nodeId: node.id })` fires in `resolveVoiceCommand` on a confirmed label match. Confirm NO_MATCH and error paths return silently.
 - [x] 11.8 — Add `.env.example` entry for `VITE_GROQ_API_KEY` and verify `import.meta.env.VITE_GROQ_API_KEY` is accessible at runtime in the Vite/Tauri build (check `vite.config.ts` — no extra config should be needed for `VITE_` prefixed vars).
 - [x] 11.9 — `npm run typecheck` passes with 0 errors. `npm run lint` passes.
-- [ ] 11.10 — Manual acceptance: press Space, say "open [visible node name]", confirm explode animation triggers on the correct node. Press Space again mid-silence, confirm listening stops. Test with an unrecognised phrase, confirm nothing happens.
+- 11.10 — *Dropped 2026-12-25: voice navigation was removed. Search replaces it.*
 
 **Acceptance:** `npm run typecheck` passes. Manual test in running Tauri window: Space toggles indicator, voice command triggers correct node explode, no-match is silent.
 
