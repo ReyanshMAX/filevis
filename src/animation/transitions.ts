@@ -1,0 +1,200 @@
+/**
+ * Level transitions.
+ *
+ * Open:  the node flies to the centre while its siblings shrink (charge), then its
+ *        children burst out of it onto the sphere.
+ * Close: the children fall back into the centre, then the parent level returns and the
+ *        node flies back to where it was.
+ *
+ * Every run holds an epoch. Loading a new root or cancelling bumps it, and a stale run
+ * stops at its next step. Phases end on timers, never on simulation energy, so no level
+ * (empty, huge or failed) can leave the state machine stuck.
+ */
+import * as TWEEN from '@tweenjs/tween.js';
+import * as THREE from 'three';
+import { adapter } from '../adapters';
+import { audioEngine } from '../audio/synth';
+import { seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
+import { cameraRig } from '../scene/camera-rig';
+import { clearInstanceOverrides, nodeEmissive, nodeScales } from '../scene/instance-overrides';
+import { crowdScale } from '../scene/node-visuals';
+import { positionsMap } from '../scene/positions-map';
+import type { Breadcrumb } from '../state/store';
+import { useAtlasStore } from '../state/store';
+import { indexLevel } from '../state/search-index';
+import type { AdapterResult, Node } from '../state/types';
+import { delay, tweenManager } from './tween-manager';
+
+const CHARGE_MS = 340;
+const SPAWN_MS = 420;
+const STAGGER_TOTAL_MS = 260;
+const PULL_MS = 340;
+const RESTORE_MS = 480;
+
+const { In, Out } = TWEEN.Easing.Cubic;
+const CENTRE = new THREE.Vector3(0, 0, 0);
+
+let epoch = 0;
+
+/** Stop whatever is running and invalidate it. */
+export function cancelTransitions(): void {
+  epoch++;
+  tweenManager.cancelAll();
+  stopLayout();
+}
+
+function moveNode(id: string, to: THREE.Vector3, ms: number, easing: (t: number) => number): void {
+  const pos = positionsMap.get(id);
+  if (!pos) return;
+  const from = pos.clone();
+  tweenManager.run('explode', { ms, easing, onUpdate: (t) => pos.lerpVectors(from, to, t) });
+}
+
+function scaleNode(id: string, to: number, ms: number, wait = 0, easing = Out): void {
+  const from = nodeScales.get(id) ?? 1;
+  tweenManager.run('explode', {
+    ms,
+    delay: wait,
+    easing,
+    onUpdate: (t) => nodeScales.set(id, from + (to - from) * t),
+  });
+}
+
+/** Swap in a level whose nodes start at the centre, and let them burst outward. */
+export function presentLevel(root: Node, nodes: Node[], breadcrumbs: Breadcrumb[]): void {
+  tweenManager.cancelAll();
+  stopLayout();
+  clearInstanceOverrides();
+  positionsMap.clear();
+  useAtlasStore.getState().setLevel(root, nodes, breadcrumbs);
+
+  const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
+  positionsMap.set(root.id, new THREE.Vector3());
+  seedAtCentre(ids);
+  ids.forEach((id, i) => {
+    nodeScales.set(id, 0);
+    scaleNode(id, 1, SPAWN_MS, (i / ids.length) * STAGGER_TOTAL_MS);
+  });
+  startLayout(ids, 0.6 * crowdScale(ids.length));
+}
+
+export async function openNode(node: Node): Promise<void> {
+  const store = useAtlasStore.getState();
+  const parent = store.currentRoot;
+  if (store.phase !== 'idle' || !parent) return;
+  const run = ++epoch;
+
+  const crumb: Breadcrumb = {
+    root: parent,
+    nodes: store.levelNodes,
+    positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
+    orientation: cameraRig.orientation.clone(),
+  };
+
+  store.setPhase('charging');
+  store.setSelected(node.id);
+  audioEngine.playCharge();
+  stopLayout();
+  moveNode(node.id, CENTRE, CHARGE_MS, TWEEN.Easing.Cubic.InOut);
+  scaleNode(node.id, 1.5, CHARGE_MS);
+  tweenManager.run('explode', {
+    ms: CHARGE_MS,
+    onUpdate: (t) => nodeEmissive.set(node.id, 1 + 1.6 * t),
+  });
+  scaleNode(parent.id, 0, CHARGE_MS * 0.6);
+  for (const n of store.currentNodes) {
+    if (n.id !== node.id) scaleNode(n.id, 0, CHARGE_MS * 0.8);
+  }
+
+  const children = adapter.listChildren(node.id).then(
+    (result): AdapterResult | Error => result,
+    (err: unknown) => new Error(err instanceof Error ? err.message : String(err)),
+  );
+  await delay(CHARGE_MS);
+  const result = await children;
+  if (run !== epoch) return;
+
+  if (result instanceof Error) {
+    restoreLevel(crumb, store.breadcrumbs, node.id);
+    store.notify(`Can't open ${node.label}: ${result.message}`);
+    return;
+  }
+
+  indexLevel(node, result.nodes);
+  store.setPhase('bursting');
+  audioEngine.playBurst();
+  presentLevel(node, result.nodes, [...store.breadcrumbs, crumb]);
+  if (node.node_type === 'commit') store.setDetail(node);
+  await delay(SPAWN_MS);
+  if (run !== epoch) return;
+  store.setPhase('settling');
+  await delay(STAGGER_TOTAL_MS);
+  if (run === epoch) store.setPhase('idle');
+}
+
+/** Bring back a level at its saved layout. `from` is the node that grows out of the centre. */
+function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string): void {
+  const run = ++epoch;
+  tweenManager.cancelAll();
+  stopLayout();
+  const store = useAtlasStore.getState();
+  store.setPhase('collapsing');
+  clearInstanceOverrides();
+  positionsMap.clear();
+  for (const [id, p] of crumb.positions) positionsMap.set(id, p.clone());
+  for (const id of crumb.positions.keys()) {
+    if (id === from) continue;
+    nodeScales.set(id, 0);
+    scaleNode(id, 1, RESTORE_MS);
+  }
+  const home = positionsMap.get(from)?.clone();
+  if (home) {
+    positionsMap.get(from)?.set(0, 0, 0);
+    moveNode(from, home, RESTORE_MS, Out);
+  }
+  store.setLevel(crumb.root, crumb.nodes, breadcrumbs);
+
+  const start = cameraRig.orientation.clone();
+  cameraRig.velocity.x = cameraRig.velocity.y = 0;
+  tweenManager.run('camera', {
+    ms: RESTORE_MS,
+    onUpdate: (t) => cameraRig.orientation.slerpQuaternions(start, crumb.orientation, t),
+  });
+
+  void delay(RESTORE_MS).then(() => {
+    if (run === epoch) store.setPhase('idle');
+  });
+}
+
+/** Go up to the ancestor at `index`, or one level when omitted. */
+export async function closeTo(index?: number): Promise<void> {
+  const store = useAtlasStore.getState();
+  const { breadcrumbs, currentRoot, phase } = store;
+  if (phase === 'charging' && index === undefined) {
+    // Interrupt an open that has not swapped levels yet.
+    const nodeId = store.selectedId;
+    if (!currentRoot || !nodeId) return;
+    cancelTransitions();
+    nodeScales.clear();
+    nodeEmissive.clear();
+    presentLevel(currentRoot, store.levelNodes, breadcrumbs);
+    store.setPhase('idle');
+    return;
+  }
+  const target = index ?? breadcrumbs.length - 1;
+  const crumb = breadcrumbs[target];
+  if (phase !== 'idle' || !crumb || !currentRoot) return;
+  const run = ++epoch;
+
+  store.setPhase('collapsing');
+  audioEngine.playCollapse();
+  stopLayout();
+  for (const n of store.currentNodes) {
+    moveNode(n.id, CENTRE, PULL_MS, In);
+    scaleNode(n.id, 0, PULL_MS, 0, In);
+  }
+  await delay(PULL_MS);
+  if (run !== epoch) return;
+  const from = breadcrumbs[target + 1]?.root ?? currentRoot;
+  restoreLevel(crumb, breadcrumbs.slice(0, target), from.id);
+}

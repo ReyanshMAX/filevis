@@ -1,81 +1,90 @@
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-import { forceSimulation, forceManyBody, forceLink, forceCollide } from 'd3-force-3d';
+import { forceSimulation, forceManyBody, forceCollide } from 'd3-force-3d';
+
+export const SPHERE_RADIUS = 5;
+export const ALPHA_MIN = 0.002;
 
 export interface SimNode {
   id: string;
-  x?: number;
-  y?: number;
-  z?: number;
+  x: number;
+  y: number;
+  z: number;
   vx?: number;
   vy?: number;
   vz?: number;
-  fx?: number | null;
-  fy?: number | null;
-  fz?: number | null;
 }
 
-export interface SimLink {
-  source: string;
-  target: string;
+export interface Simulation {
+  tick(): void;
+  alpha(): number;
 }
 
-// Custom sphere constraint force per RENDERING.md
-function sphereConstraintForce(targetRadius: number, strength: number) {
+/** Even directions over a sphere. The stride keeps neighbours in list order apart. */
+export function sphereDirections(count: number): [number, number, number][] {
+  const golden = (1 + Math.sqrt(5)) / 2;
+  let stride = Math.max(1, Math.round(count / golden));
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  while (gcd(stride, count) !== 1) stride++;
+  return Array.from({ length: count }, (_, i) => {
+    const n = (i * stride) % count;
+    const theta = (2 * Math.PI * n) / golden;
+    const phi = Math.acos(1 - (2 * (n + 0.5)) / count);
+    return [Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)];
+  });
+}
+
+/** Pulls every node onto the sphere. Not scaled by alpha, so it always wins. */
+function sphereConstraint(radius: number, strength: number) {
   let nodes: SimNode[] = [];
-
-  function force(alpha: number) {
-    for (const node of nodes) {
-      const r = Math.hypot(node.x ?? 0, node.y ?? 0, node.z ?? 0);
-      if (r === 0) continue;
-      const correction = (targetRadius - r) * strength * alpha;
-      node.vx = (node.vx ?? 0) + ((node.x ?? 0) / r) * correction;
-      node.vy = (node.vy ?? 0) + ((node.y ?? 0) / r) * correction;
-      node.vz = (node.vz ?? 0) + ((node.z ?? 0) / r) * correction;
+  function force() {
+    for (const n of nodes) {
+      const r = Math.hypot(n.x, n.y, n.z) || 1e-6;
+      const k = ((radius - r) / r) * strength;
+      n.vx = (n.vx ?? 0) + n.x * k;
+      n.vy = (n.vy ?? 0) + n.y * k;
+      n.vz = (n.vz ?? 0) + n.z * k;
     }
   }
-
   force.initialize = (n: SimNode[]) => {
     nodes = n;
   };
-
   return force;
 }
 
-export function initNodePositions(nodes: SimNode[], targetRadius = 5): void {
-  for (const node of nodes) {
-    // Seed on the sphere surface with small random offset per RENDERING.md
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(2 * Math.random() - 1);
-    node.x = targetRadius * Math.sin(phi) * Math.cos(theta) + (Math.random() - 0.5) * 0.3;
-    node.y = targetRadius * Math.sin(phi) * Math.sin(theta) + (Math.random() - 0.5) * 0.3;
-    node.z = targetRadius * Math.cos(phi) + (Math.random() - 0.5) * 0.3;
-    node.vx = 0;
-    node.vy = 0;
-    node.vz = 0;
+/** Caps speed, so repulsion inside the initial tight ball cannot fling nodes away. */
+function speedLimit(maxPerTick: number) {
+  let nodes: SimNode[] = [];
+  function force() {
+    for (const n of nodes) {
+      const speed = Math.hypot(n.vx ?? 0, n.vy ?? 0, n.vz ?? 0);
+      if (speed <= maxPerTick) continue;
+      const k = maxPerTick / speed;
+      n.vx = (n.vx ?? 0) * k;
+      n.vy = (n.vy ?? 0) * k;
+      n.vz = (n.vz ?? 0) * k;
+    }
   }
+  force.initialize = (n: SimNode[]) => {
+    nodes = n;
+  };
+  return force;
 }
 
-export function createSimulation(nodes: SimNode[], links: SimLink[]) {
-  // SPEC-DEFER: d3-force-3d missing types — using 'any' casts throughout
+/**
+ * The dimension must go to the constructor. `forceSimulation(nodes).numDimensions(3)`
+ * initialises the nodes in 2D and never sets vz, so every z is NaN after one tick.
+ *
+ * Total charge is constant: at a fixed per-node charge the repulsion grows with the
+ * node count and overpowers the sphere constraint (201 nodes settled at radius 22).
+ */
+export function createSimulation(nodes: SimNode[], nodeRadius: number): Simulation {
+  // SPEC-DEFER: d3-force-3d ships no types
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const sim = (forceSimulation as any)(nodes)
-    .numDimensions(3)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('charge', (forceManyBody as any)().strength(-30).distanceMin(0.5).distanceMax(12))
-    .force(
-      'link',
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (forceLink as any)(links)
-        .id((d: SimNode) => d.id)
-        .distance(1.5)
-        .strength(0.5),
-    )
-    .force('sphere', sphereConstraintForce(5, 0.3))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('collide', (forceCollide as any)(0.4))
-    .velocityDecay(0.4)
-    .alphaDecay(0.02)
-    .stop(); // We'll drive it manually per frame for work-budget control
-
-  return sim;
+  return (forceSimulation as any)(nodes, 3)
+    .force('charge', forceManyBody().strength(-8 / Math.max(nodes.length, 4)).distanceMin(0.5))
+    .force('sphere', sphereConstraint(SPHERE_RADIUS, 0.05))
+    .force('collide', forceCollide(nodeRadius).strength(0.5))
+    .force('limit', speedLimit(0.22))
+    .velocityDecay(0.3)
+    .alphaDecay(0.035)
+    .stop();
 }

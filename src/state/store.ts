@@ -1,132 +1,98 @@
 import { create } from 'zustand';
-import * as THREE from 'three';
-import type { Node, Edge } from './types';
+import type * as THREE from 'three';
+import { TRUNCATED_ID, isContainer, metaNumber } from './types';
+import type { Node } from './types';
 
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface BreadcrumbEntry {
-  rootId: string;
+export interface Breadcrumb {
+  root: Node;
   nodes: Node[];
-  edges: Edge[];
-  positions: Map<string, Vec3>;
-  cameraOrientation: THREE.Quaternion;
+  positions: Map<string, THREE.Vector3>;
+  orientation: THREE.Quaternion;
 }
+
+export type Phase = 'idle' | 'charging' | 'bursting' | 'settling' | 'collapsing';
+export type LoadStatus = 'loading' | 'ready' | 'error';
 
 interface AtlasState {
-  currentRootId: string | null;
+  /** The open node. Drawn at the centre of the sphere. */
+  currentRoot: Node | null;
+  /** Children on screen, capped at MAX_NODES. */
   currentNodes: Node[];
-  currentEdges: Edge[];
-  breadcrumbs: BreadcrumbEntry[];
-  cache: Map<string, { nodes: Node[]; edges: Edge[]; positions: Map<string, Vec3> }>;
+  /** Every child of the open node, uncapped. Search uses this. */
+  levelNodes: Node[];
+  /** Ancestors of currentRoot, outermost first. */
+  breadcrumbs: Breadcrumb[];
   hoveredId: string | null;
   selectedId: string | null;
-  phase: 'idle' | 'charging' | 'bursting' | 'settling' | 'collapsing';
-  cameraOrientation: THREE.Quaternion;
-  cameraDistance: number;
-  adapterName: string;
+  /** Node shown in the detail panel. */
+  detailNode: Node | null;
+  phase: Phase;
+  status: LoadStatus;
+  error: string | null;
+  /** Short transient message. `at` makes repeats distinct. */
+  notice: { text: string; at: number } | null;
 
-  // Actions
-  setCurrentLevel: (rootId: string, nodes: Node[], edges: Edge[]) => void;
+  setLevel: (root: Node, nodes: Node[], breadcrumbs: Breadcrumb[]) => void;
   setHovered: (id: string | null) => void;
   setSelected: (id: string | null) => void;
-  setPhase: (phase: AtlasState['phase']) => void;
-  pushBreadcrumb: (entry: BreadcrumbEntry) => void;
-  popBreadcrumb: () => BreadcrumbEntry | undefined;
-  cacheLevel: (
-    rootId: string,
-    nodes: Node[],
-    edges: Edge[],
-    positions: Map<string, Vec3>,
-  ) => void;
-  updateCameraOrientation: (q: THREE.Quaternion) => void;
-  updateCameraDistance: (d: number) => void;
-  resetStore: () => void;
+  setDetail: (node: Node | null) => void;
+  setPhase: (phase: Phase) => void;
+  setStatus: (status: LoadStatus, error?: string) => void;
+  notify: (text: string) => void;
 }
 
-const MAX_NODES = 200;
+export const MAX_NODES = 200;
 
-function applyNodeCap(rootId: string, nodes: Node[]): Node[] {
+/** Over the cap, keep folders first and then the most recently modified files. */
+export function capNodes(root: Node, nodes: Node[]): Node[] {
   if (nodes.length <= MAX_NODES) return nodes;
-  const originalCount = nodes.length;
-  const truncationNode: Node = {
-    id: '__truncated__',
-    parent_id: rootId,
-    node_type: 'folder',
-    label: `+${originalCount - MAX_NODES} more`,
-    metadata: { truncated: true },
-  };
-  return [...nodes.slice(0, MAX_NODES), truncationNode];
+  const kept = [...nodes]
+    .sort(
+      (a, b) =>
+        Number(isContainer(b)) - Number(isContainer(a)) ||
+        (metaNumber(b, 'modified') ?? 0) - (metaNumber(a, 'modified') ?? 0),
+    )
+    .slice(0, MAX_NODES);
+  return [
+    ...kept,
+    {
+      id: TRUNCATED_ID,
+      parent_id: root.id,
+      node_type: 'folder',
+      label: `+${nodes.length - MAX_NODES} more`,
+      metadata: {},
+    },
+  ];
 }
 
 export const useAtlasStore = create<AtlasState>((set) => ({
-  currentRootId: null,
+  currentRoot: null,
   currentNodes: [],
-  currentEdges: [],
+  levelNodes: [],
   breadcrumbs: [],
-  cache: new Map(),
   hoveredId: null,
   selectedId: null,
+  detailNode: null,
   phase: 'idle',
-  cameraOrientation: new THREE.Quaternion(),
-  cameraDistance: 8,
-  adapterName: 'filesystem',
+  status: 'loading',
+  error: null,
+  notice: null,
 
-  setCurrentLevel: (rootId, nodes, edges) =>
-    set(() => ({
-      currentRootId: rootId,
-      currentNodes: applyNodeCap(rootId, nodes),
-      currentEdges: edges,
-      hoveredId: null,
-      selectedId: null,
-    })),
-
-  setHovered: (id) => set({ hoveredId: id }),
-
-  setSelected: (id) => set({ selectedId: id }),
-
-  setPhase: (phase) => set({ phase }),
-
-  pushBreadcrumb: (entry) =>
-    set((s) => ({ breadcrumbs: [...s.breadcrumbs, entry] })),
-
-  popBreadcrumb: () => {
-    let popped: BreadcrumbEntry | undefined;
-    set((s) => {
-      if (s.breadcrumbs.length === 0) return {};
-      const next = [...s.breadcrumbs];
-      popped = next.pop();
-      return { breadcrumbs: next };
-    });
-    return popped;
-  },
-
-  cacheLevel: (rootId, nodes, edges, positions) =>
-    set((s) => {
-      const next = new Map(s.cache);
-      next.set(rootId, { nodes, edges, positions });
-      return { cache: next };
-    }),
-
-  updateCameraOrientation: (q) => set({ cameraOrientation: q }),
-
-  updateCameraDistance: (d) =>
-    set({ cameraDistance: Math.max(2, Math.min(30, d)) }),
-
-  resetStore: () =>
+  setLevel: (root, nodes, breadcrumbs) =>
     set({
-      currentRootId: null,
-      currentNodes: [],
-      currentEdges: [],
-      breadcrumbs: [],
-      cache: new Map(),
+      currentRoot: root,
+      currentNodes: capNodes(root, nodes),
+      levelNodes: nodes,
+      breadcrumbs,
       hoveredId: null,
       selectedId: null,
-      phase: 'idle',
-      cameraOrientation: new THREE.Quaternion(),
-      cameraDistance: 8,
+      detailNode: null,
+      notice: null,
     }),
+  setHovered: (hoveredId) => set((s) => (s.hoveredId === hoveredId ? s : { hoveredId })),
+  setSelected: (selectedId) => set({ selectedId }),
+  setDetail: (detailNode) => set({ detailNode }),
+  setPhase: (phase) => set({ phase }),
+  setStatus: (status, error) => set({ status, error: error ?? null }),
+  notify: (text) => set({ notice: { text, at: Date.now() } }),
 }));

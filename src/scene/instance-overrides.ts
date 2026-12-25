@@ -1,17 +1,14 @@
 /**
- * Per-instance override maps for animation.
- * Written by animation modules; read by Nodes.tsx in useFrame.
+ * Per-node animation overrides. Written by animation modules, read by Nodes.tsx
+ * each frame. Absent means 1.
  *
- * nodeScales: multiplier on top of NODE_SCALE (default = absent → 1.0)
- * nodeEmissive: 0-3+ emissive intensity multiplier (approximated via diffuse brightness)
- * nodeAlphas: 0–1 visibility (< 0.01 → zero-scale matrix, 1.0 = full)
+ * nodeScales: multiplier on the node's own size (0 hides it)
+ * nodeEmissive: brightness multiplier
  */
 export const nodeScales = new Map<string, number>();
 export const nodeEmissive = new Map<string, number>();
-export const nodeAlphas = new Map<string, number>();
 
 export function clearInstanceOverrides(): void {
   nodeScales.clear();
   nodeEmissive.clear();
-  nodeAlphas.clear();
 }

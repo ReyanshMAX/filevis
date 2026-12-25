@@ -1,130 +1,134 @@
-import { useRef, useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useAtlasStore } from '../state/store';
+import type { Node } from '../state/types';
+import { nodeScales } from './instance-overrides';
 import { positionsMap } from './positions-map';
 
-interface LabelsProps {
-  worldRef: React.RefObject<THREE.Group | null>;
+const MAX_LABELS = 30;
+const MAX_CHARS = 28;
+const CHAR_W = 7.3;
+const LINE_H = 17;
+
+interface Candidate {
+  node: Node;
+  x: number;
+  y: number;
+  z: number;
+  rank: number;
 }
 
-// Scratch vector — allocated once, reused each frame
 const _v = new THREE.Vector3();
 
-const DIV_CSS =
-  'position:absolute;top:0;left:0;pointer-events:none;' +
-  "font-family:'JetBrains Mono','IBM Plex Mono',monospace;" +
-  'font-size:13px;font-weight:600;letter-spacing:0.04em;' +
-  'color:#E8F9FC;' +
-  'text-shadow:0 0 8px rgba(76,223,233,0.9),0 0 2px rgba(0,0,0,1);' +
-  'white-space:nowrap;user-select:none;' +
-  'background:rgba(0,0,0,0.45);padding:1px 5px;border-radius:3px;' +
-  'display:none;';
+function clip(label: string): string {
+  return label.length > MAX_CHARS ? `${label.slice(0, MAX_CHARS - 1)}…` : label;
+}
 
-export function Labels({ worldRef }: LabelsProps) {
-  const { gl, camera } = useThree();
-  const currentNodes = useAtlasStore((s) => s.currentNodes);
+/**
+ * Labels as a DOM overlay, repositioned every frame. At most MAX_LABELS are shown:
+ * hovered, selected and centre nodes first, then whatever faces the camera, skipping
+ * any that would overlap one already placed.
+ */
+export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | null> }) {
+  const { gl, camera, size } = useThree();
+  const pool = useRef<HTMLDivElement[]>([]);
+  const leader = useRef<SVGPolylineElement | null>(null);
+  const shown = useRef(new Set<string>());
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const divsRef = useRef(new Map<string, HTMLDivElement>());
-
-  // Attach an absolutely-positioned overlay div to the canvas parent
   useEffect(() => {
     const parent = gl.domElement.parentElement;
     if (!parent) return;
-    const el = document.createElement('div');
-    el.style.cssText =
-      'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:hidden;';
-    parent.appendChild(el);
-    containerRef.current = el;
+    const layer = document.createElement('div');
+    layer.className = 'labels';
+    layer.setAttribute('aria-hidden', 'true');
+    pool.current = Array.from({ length: MAX_LABELS }, () => {
+      const el = document.createElement('div');
+      el.style.display = 'none';
+      layer.appendChild(el);
+      return el;
+    });
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'leader');
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    svg.appendChild(line);
+    leader.current = line;
+    parent.append(layer, svg);
     return () => {
-      parent.removeChild(el);
-      containerRef.current = null;
+      layer.remove();
+      svg.remove();
+      leader.current = null;
+      pool.current = [];
     };
   }, [gl]);
 
-  // Keep label divs in sync with currentNodes
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const divs = divsRef.current;
-    const activeIds = new Set(currentNodes.map((n) => n.id));
-
-    for (const [id, div] of divs) {
-      if (!activeIds.has(id)) {
-        container.removeChild(div);
-        divs.delete(id);
-      }
-    }
-    for (const node of currentNodes) {
-      if (!divs.has(node.id)) {
-        const div = document.createElement('div');
-        div.style.cssText = DIV_CSS;
-        div.textContent = node.label;
-        container.appendChild(div);
-        divs.set(node.id, div);
-      } else {
-        divs.get(node.id)!.textContent = node.label;
-      }
-    }
-  }, [currentNodes]);
-
   useFrame(() => {
-    if (!containerRef.current || !worldRef.current || divsRef.current.size === 0) return;
-    const divs = divsRef.current;
-
-    // Force matrices current — Camera.tsx updates position/quaternion in its
-    // useFrame (runs first), but the actual matrixWorld rebuild happens in the
-    // renderer; we force it here so project() sees the right transform.
+    const world = worldRef.current;
+    if (!world || pool.current.length === 0) return;
     camera.updateMatrixWorld();
-    worldRef.current.updateWorldMatrix(true, false);
+    world.updateWorldMatrix(true, false);
 
-    // Use actual DOM dimensions, not R3F's size (which may be stale on init)
-    const rect = gl.domElement.getBoundingClientRect();
-    const w = rect.width;
-    const h = rect.height;
-    if (w === 0 || h === 0) return;
+    const { currentRoot, currentNodes, hoveredId, selectedId, detailNode } = useAtlasStore.getState();
 
-    const { hoveredId, selectedId } = useAtlasStore.getState();
-    const count = currentNodes.length;
-
-    for (const node of currentNodes) {
-      const div = divs.get(node.id);
-      if (!div) continue;
-
-      const isSelected = node.id === selectedId;
-      const isHovered = node.id === hoveredId;
-      if (!isSelected && !isHovered && count >= 60) {
-        div.style.display = 'none';
-        continue;
-      }
-
-      const pos = positionsMap.get(node.id);
-      if (!pos) {
-        div.style.display = 'none';
-        continue;
-      }
-
-      // Transform: positionsMap is in worldRef local space → world → NDC
-      _v.set(pos.x, pos.y, pos.z).applyMatrix4(worldRef.current.matrixWorld);
-      _v.project(camera);
-
-      if (_v.z > 1) { // behind near plane
-        div.style.display = 'none';
-        continue;
-      }
-
-      const x = ((_v.x + 1) / 2) * w;
-      const y = ((-_v.y + 1) / 2) * h;
-
-      const dist = pos.length();
-      const alpha = Math.max(0.6, Math.min(1.0, 1.0 - (dist - 5) / 7));
-
-      div.style.display = 'block';
-      div.style.opacity = String(alpha);
-      // translate to projected pixel, then center the label on that point
-      div.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,-50%)`;
+    // Leader line: ties the detail panel to its node.
+    const anchor = detailNode && positionsMap.get(detailNode.id);
+    const panel = anchor && document.querySelector('.detail');
+    if (anchor && panel) {
+      _v.copy(anchor).applyMatrix4(world.matrixWorld).project(camera);
+      const x = ((_v.x + 1) / 2) * size.width;
+      const y = ((1 - _v.y) / 2) * size.height;
+      const box = panel.getBoundingClientRect();
+      leader.current?.setAttribute(
+        'points',
+        `${x},${y} ${box.left - 28},${box.top + 28} ${box.left},${box.top + 28}`,
+      );
+    } else {
+      leader.current?.removeAttribute('points');
     }
+
+    const candidates: Candidate[] = [];
+    const consider = (node: Node, offset: number) => {
+      const pos = positionsMap.get(node.id);
+      if (!pos || (nodeScales.get(node.id) ?? 1) < 0.5) return;
+      _v.copy(pos).applyMatrix4(world.matrixWorld);
+      const z = _v.z;
+      const pinned = node.id === hoveredId || node.id === selectedId;
+      if (!pinned && node !== currentRoot && z < 0 && currentNodes.length > MAX_LABELS) return;
+      _v.y -= offset;
+      _v.project(camera);
+      if (!Number.isFinite(_v.x + _v.y) || _v.z > 1) return;
+      candidates.push({
+        node,
+        x: ((_v.x + 1) / 2) * size.width,
+        y: ((1 - _v.y) / 2) * size.height,
+        z,
+        // A label already on screen gets a small bonus, so neighbours do not flicker.
+        rank: (pinned ? 100 : node === currentRoot ? 50 : z) + (shown.current.has(node.id) ? 0.5 : 0),
+      });
+    };
+    if (currentRoot) consider(currentRoot, 0.75);
+    for (const n of currentNodes) consider(n, 0.5);
+    candidates.sort((a, b) => b.rank - a.rank);
+
+    const placed: { x: number; y: number; w: number }[] = [];
+    shown.current.clear();
+    for (const c of candidates) {
+      if (placed.length >= MAX_LABELS) break;
+      const w = Math.min(c.node.label.length, MAX_CHARS) * CHAR_W + 8;
+      const clash = placed.some(
+        (p) => Math.abs(p.x - c.x) < (p.w + w) / 2 && Math.abs(p.y - c.y) < LINE_H,
+      );
+      if (clash) continue;
+      const el = pool.current[placed.length];
+      const text = clip(c.node.label);
+      if (el.textContent !== text) el.textContent = text;
+      el.style.display = 'block';
+      el.style.opacity = c.rank >= 50 ? '1' : (0.45 + 0.055 * (c.z + 5)).toFixed(2);
+      el.style.transform = `translate(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px) translate(-50%,0)`;
+      placed.push({ x: c.x, y: c.y, w });
+      shown.current.add(c.node.id);
+    }
+    for (let i = placed.length; i < pool.current.length; i++) pool.current[i].style.display = 'none';
   });
 
   return null;

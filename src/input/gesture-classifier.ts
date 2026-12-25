@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { commandBus } from './command-bus';
 import { positionsMap } from '../scene/positions-map';
-import { useAtlasStore } from '../state/store';
+import { cameraRig } from '../scene/camera-rig';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -110,7 +110,7 @@ function findNodeAtScreenPoint(
   ray.setFromCamera(ndc, _camera);
 
   // positionsMap holds pre-rotation local coords; apply world orientation
-  const orientation = useAtlasStore.getState().cameraOrientation;
+  const orientation = cameraRig.orientation;
   // SPEC-DEFER: hit radius 0.8 world units — tuned visually
   const HIT_RADIUS = 0.8;
 

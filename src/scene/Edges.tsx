@@ -1,144 +1,68 @@
-import { useRef, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useAtlasStore } from '../state/store';
+import { MAX_NODES, useAtlasStore } from '../state/store';
 import { positionsMap } from './positions-map';
+import { nodeScales } from './instance-overrides';
 
-const EDGE_COLOR = new THREE.Color('#1A5F6F');
+const MAX_EDGES = MAX_NODES + 1;
 
-// Max edges / particles — keep in sync
-const MAX_EDGES = 200;
-// Up to 3 particles per edge
-const MAX_PARTICLES = MAX_EDGES * 3;
+function dynamicGeometry(vertices: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const attr = new THREE.BufferAttribute(new Float32Array(vertices * 3), 3);
+  attr.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('position', attr);
+  g.setDrawRange(0, 0);
+  return g;
+}
 
-// Stable per-edge random data (speed offset + 3 phase offsets)
-// Indexed by edge index, pre-seeded once, never re-seeded.
-const edgeRandoms = new Float32Array(MAX_EDGES * 4); // [speed, phase0, phase1, phase2]
-(function seedEdgeRandoms() {
-  for (let i = 0; i < MAX_EDGES; i++) {
-    edgeRandoms[i * 4 + 0] = 0.3 + Math.random() * 0.2; // speed 0.3–0.5
-    edgeRandoms[i * 4 + 1] = Math.random();              // phase 0
-    edgeRandoms[i * 4 + 2] = Math.random();              // phase 1
-    edgeRandoms[i * 4 + 3] = Math.random();              // phase 2
-  }
-})();
-
+/**
+ * Lines from the open node at the centre to each child, with a particle running outward
+ * along each. Edges come from the level itself: every child is contained by its root.
+ */
 export default function Edges() {
-  // ── Line segments ──────────────────────────────────────────────────────────
-  const lineGeoRef = useRef<THREE.BufferGeometry>(null);
-  const currentEdges = useAtlasStore((s) => s.currentEdges);
-
-  const linePosArray = useMemo(
-    () => new Float32Array(MAX_EDGES * 2 * 3),
+  const lines = useMemo(() => dynamicGeometry(MAX_EDGES * 2), []);
+  const points = useMemo(() => dynamicGeometry(MAX_EDGES), []);
+  const seeds = useMemo(
+    () => Array.from({ length: MAX_EDGES }, () => ({ speed: 0.15 + Math.random() * 0.2, phase: Math.random() })),
     [],
   );
 
-  const lineMaterial = useMemo(
-    () =>
-      new THREE.LineBasicMaterial({
-        color: EDGE_COLOR,
-        opacity: 0.6,
-        transparent: true,
-      }),
-    [],
-  );
-
-  // ── Edge particles ─────────────────────────────────────────────────────────
-  const pointsGeoRef = useRef<THREE.BufferGeometry>(null);
-
-  const particlePosArray = useMemo(
-    () => new Float32Array(MAX_PARTICLES * 3),
-    [],
-  );
-
-  const particleMaterial = useMemo(
-    () =>
-      new THREE.PointsMaterial({
-        color: '#4CDFE9',
-        size: 0.05,
-        transparent: true,
-        opacity: 0.8,
-      }),
-    [],
-  );
-
-  useFrame(() => {
-    const lineGeo = lineGeoRef.current;
-    const pointsGeo = pointsGeoRef.current;
-    if (!lineGeo && !pointsGeo) return;
-
-    const t = performance.now() / 1000;
-
-    let lineIdx = 0;
-    let particleIdx = 0;
-
-    for (let e = 0; e < currentEdges.length && e < MAX_EDGES; e++) {
-      const edge = currentEdges[e];
-      const src = positionsMap.get(edge.source);
-      const tgt = positionsMap.get(edge.target);
-      if (!src || !tgt) continue;
-
-      // ── Line vertices ──
-      if (lineGeo && lineIdx + 6 <= linePosArray.length) {
-        linePosArray[lineIdx++] = src.x;
-        linePosArray[lineIdx++] = src.y;
-        linePosArray[lineIdx++] = src.z;
-        linePosArray[lineIdx++] = tgt.x;
-        linePosArray[lineIdx++] = tgt.y;
-        linePosArray[lineIdx++] = tgt.z;
-      }
-
-      // ── Particles ──
-      if (pointsGeo) {
-        const speed = edgeRandoms[e * 4 + 0];
-        for (let p = 0; p < 3; p++) {
-          if (particleIdx + 3 > particlePosArray.length) break;
-          const phase = edgeRandoms[e * 4 + 1 + p];
-          // fract(t * speed + phase) gives a looping 0→1 value per particle
-          const frac = ((t * speed + phase) % 1.0 + 1.0) % 1.0;
-          particlePosArray[particleIdx++] = src.x + (tgt.x - src.x) * frac;
-          particlePosArray[particleIdx++] = src.y + (tgt.y - src.y) * frac;
-          particlePosArray[particleIdx++] = src.z + (tgt.z - src.z) * frac;
-        }
+  useFrame(({ clock }) => {
+    const { currentRoot, currentNodes } = useAtlasStore.getState();
+    const from = currentRoot && positionsMap.get(currentRoot.id);
+    const line = lines.getAttribute('position') as THREE.BufferAttribute;
+    const point = points.getAttribute('position') as THREE.BufferAttribute;
+    const t = clock.elapsedTime;
+    let n = 0;
+    if (from) {
+      for (const node of currentNodes) {
+        const to = positionsMap.get(node.id);
+        if (!to || n >= MAX_EDGES) continue;
+        const reach = Math.min(1, nodeScales.get(node.id) ?? 1);
+        const x = from.x + (to.x - from.x) * reach;
+        const y = from.y + (to.y - from.y) * reach;
+        const z = from.z + (to.z - from.z) * reach;
+        line.setXYZ(n * 2, from.x, from.y, from.z);
+        line.setXYZ(n * 2 + 1, x, y, z);
+        const f = (t * seeds[n].speed + seeds[n].phase) % 1;
+        point.setXYZ(n, from.x + (x - from.x) * f, from.y + (y - from.y) * f, from.z + (z - from.z) * f);
+        n++;
       }
     }
-
-    // ── Line geometry update ──
-    if (lineGeo) {
-      for (let i = lineIdx; i < linePosArray.length; i++) linePosArray[i] = 0;
-      const lineAttr = lineGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
-      if (lineAttr) {
-        lineAttr.needsUpdate = true;
-      } else {
-        lineGeo.setAttribute('position', new THREE.BufferAttribute(linePosArray, 3));
-      }
-      lineGeo.setDrawRange(0, lineIdx / 3);
-    }
-
-    // ── Particle geometry update ──
-    if (pointsGeo) {
-      // Zero out unused particle slots so they don't render at origin
-      for (let i = particleIdx; i < particlePosArray.length; i++) particlePosArray[i] = 0;
-      const ptAttr = pointsGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
-      if (ptAttr) {
-        ptAttr.needsUpdate = true;
-      } else {
-        pointsGeo.setAttribute('position', new THREE.BufferAttribute(particlePosArray, 3));
-      }
-      // Only draw live particles — unused slots stay at draw range limit
-      pointsGeo.setDrawRange(0, particleIdx / 3);
-    }
+    line.needsUpdate = true;
+    point.needsUpdate = true;
+    lines.setDrawRange(0, n * 2);
+    points.setDrawRange(0, n);
   });
-
-  if (currentEdges.length === 0) return null;
 
   return (
     <>
-      <lineSegments material={lineMaterial} frustumCulled={false}>
-        <bufferGeometry ref={lineGeoRef} />
+      <lineSegments geometry={lines} frustumCulled={false}>
+        <lineBasicMaterial color="#1A5F6F" transparent opacity={0.45} depthWrite={false} />
       </lineSegments>
-      <points material={particleMaterial} frustumCulled={false}>
-        <bufferGeometry ref={pointsGeoRef} />
+      <points geometry={points} frustumCulled={false}>
+        <pointsMaterial color="#4CDFE9" size={0.07} transparent opacity={0.9} depthWrite={false} />
       </points>
     </>
   );

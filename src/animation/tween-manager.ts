@@ -1,38 +1,56 @@
 import * as TWEEN from '@tweenjs/tween.js';
 
-export type TweenTag = 'explode' | 'collapse' | 'rotate' | 'zoom' | 'hover';
+export type TweenTag = 'explode' | 'camera';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyTween = TWEEN.Tween<any>;
+export interface TweenSpec {
+  ms: number;
+  delay?: number;
+  easing?: (t: number) => number;
+  /** Receives eased progress, 0 to 1. Always called with exactly 1 at the end. */
+  onUpdate: (t: number) => void;
+}
 
+/**
+ * Owns every tween. tween.js v25 only advances tweens that belong to a Group:
+ * the global TWEEN.update() does nothing for ungrouped ones.
+ */
 class TweenManager {
-  private tweens = new Map<TweenTag, Set<AnyTween>>();
+  private groups = new Map<TweenTag, TWEEN.Group>();
 
-  private byTag(tag: TweenTag): Set<AnyTween> {
-    if (!this.tweens.has(tag)) this.tweens.set(tag, new Set());
-    return this.tweens.get(tag)!;
+  run(tag: TweenTag, { ms, delay = 0, easing = TWEEN.Easing.Cubic.Out, onUpdate }: TweenSpec): void {
+    let group = this.groups.get(tag);
+    if (!group) {
+      group = new TWEEN.Group();
+      this.groups.set(tag, group);
+    }
+    const g = group;
+    const state = { t: 0 };
+    const tween = new TWEEN.Tween(state)
+      .to({ t: 1 }, ms)
+      .delay(delay)
+      .easing(easing)
+      .onUpdate(() => onUpdate(state.t))
+      .onComplete(() => g.remove(tween));
+    g.add(tween);
+    tween.start(performance.now());
   }
 
-  add(tag: TweenTag, tween: AnyTween): AnyTween {
-    this.byTag(tag).add(tween);
-    tween.onComplete(() => this.byTag(tag).delete(tween));
-    tween.onStop(() => this.byTag(tag).delete(tween));
-    tween.start();
-    return tween;
+  cancel(tag: TweenTag): void {
+    this.groups.get(tag)?.removeAll();
   }
 
-  cancel(tag: TweenTag) {
-    for (const t of this.byTag(tag)) t.stop();
-    this.byTag(tag).clear();
+  cancelAll(): void {
+    for (const g of this.groups.values()) g.removeAll();
   }
 
-  cancelAll() {
-    for (const tag of this.tweens.keys()) this.cancel(tag as TweenTag);
-  }
-
-  update(time: number) {
-    TWEEN.update(time);
+  update(time: number): void {
+    for (const g of this.groups.values()) g.update(time);
   }
 }
 
 export const tweenManager = new TweenManager();
+
+/** Resolves after `ms`. Timer based, so it completes even when frames are throttled. */
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

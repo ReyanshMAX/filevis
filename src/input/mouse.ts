@@ -1,14 +1,17 @@
 import { useEffect } from 'react';
 import { commandBus } from './command-bus';
 import { dragState } from './drag-state';
+import { isTyping } from './is-typing';
+
+const DRAG_THRESHOLD_PX = 6;
+const KEY_ROTATE_PX = 60;
 
 /**
- * Handles rotation (drag), zoom (wheel), back (right-click, Backspace).
+ * Rotation (drag, arrow keys), zoom (wheel, +/-), back (right-click, Backspace).
  * Hover and select are handled in Nodes.tsx via r3f pointer events.
  *
- * dragState.isDragging is set here and consumed by Nodes.tsx onClick.
- * Reset happens on next pointerdown (not on pointerup) so the trailing
- * DOM `click` event still sees isDragging = true after a drag ends.
+ * dragState.isDragging resets on the next pointerdown, not on pointerup, so the
+ * click event that trails a drag still sees it and is ignored.
  */
 export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -22,45 +25,33 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
     let lastY = 0;
 
     function onPointerDown(e: PointerEvent) {
+      if (e.button !== 0) return;
       held = true;
-      startX = e.clientX;
-      startY = e.clientY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      // Reset drag flag at the start of each interaction (not on pointerup),
-      // so the trailing click event from the previous drag still sees true.
+      startX = lastX = e.clientX;
+      startY = lastY = e.clientY;
       dragState.isDragging = false;
     }
 
     function onPointerMove(e: PointerEvent) {
       if (!held) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
+      if (!dragState.isDragging) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
+        dragState.isDragging = true;
+        commandBus.emit({ type: 'grab' });
+      }
+      commandBus.emit({ type: 'rotate', dx: e.clientX - lastX, dy: e.clientY - lastY });
       lastX = e.clientX;
       lastY = e.clientY;
-
-      // Manhattan distance from start to determine drag vs click
-      const manhattanFromStart =
-        Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY);
-      if (manhattanFromStart > 25) {
-        dragState.isDragging = true;
-      }
-
-      if (dx !== 0 || dy !== 0) {
-        commandBus.emit({ type: 'rotate', dx, dy });
-      }
     }
 
     function onPointerUp() {
+      if (held && dragState.isDragging) commandBus.emit({ type: 'release' });
       held = false;
-      // Do NOT reset dragState.isDragging here — the trailing DOM click fires after
-      // pointerup and needs to see isDragging = true to suppress node selection.
-      // It gets reset on the next pointerdown.
     }
 
     function onWheel(e: WheelEvent) {
       e.preventDefault();
-      commandBus.emit({ type: 'zoom', delta: -e.deltaY * 0.03 });
+      commandBus.emit({ type: 'zoom', delta: -e.deltaY * 0.008 });
     }
 
     function onContextMenu(e: MouseEvent) {
@@ -68,25 +59,62 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
       commandBus.emit({ type: 'back' });
     }
 
+    function nudge(dx: number, dy: number) {
+      commandBus.emit({ type: 'grab' });
+      commandBus.emit({ type: 'rotate', dx, dy });
+      commandBus.emit({ type: 'release' });
+    }
+
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        commandBus.emit({ type: 'back' });
+      if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      switch (e.key) {
+        case 'Backspace':
+          commandBus.emit({ type: 'back' });
+          break;
+        case 'ArrowLeft':
+          nudge(KEY_ROTATE_PX, 0);
+          break;
+        case 'ArrowRight':
+          nudge(-KEY_ROTATE_PX, 0);
+          break;
+        case 'ArrowUp':
+          nudge(0, KEY_ROTATE_PX);
+          break;
+        case 'ArrowDown':
+          nudge(0, -KEY_ROTATE_PX);
+          break;
+        case '+':
+        case '=':
+          commandBus.emit({ type: 'zoom', delta: 1 });
+          break;
+        case '-':
+          commandBus.emit({ type: 'zoom', delta: -1 });
+          break;
+        case 'r':
+        case 'R':
+          commandBus.emit({ type: 'reset_view' });
+          break;
+        default:
+          return;
       }
+      e.preventDefault();
     }
 
     el.addEventListener('pointerdown', onPointerDown);
-    el.addEventListener('pointermove', onPointerMove);
-    el.addEventListener('pointerup', onPointerUp);
-    // { passive: false } is required so preventDefault() on wheel is honored
+    // Move and up are on window so a drag survives leaving the canvas.
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    // passive: false so preventDefault() on wheel is honoured
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
       el.removeEventListener('pointerdown', onPointerDown);
-      el.removeEventListener('pointermove', onPointerMove);
-      el.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);

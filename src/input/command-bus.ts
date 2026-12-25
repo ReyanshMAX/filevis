@@ -2,6 +2,8 @@ type Command =
   | { type: 'select'; nodeId: string }
   | { type: 'back' }
   | { type: 'hover'; nodeId: string | null }
+  | { type: 'grab' }
+  | { type: 'release' }
   | { type: 'rotate'; dx: number; dy: number }
   | { type: 'zoom'; delta: number }
   | { type: 'reset_view' };
@@ -13,7 +15,9 @@ class CommandBus {
 
   subscribe(fn: Subscriber): () => void {
     this.subs.add(fn);
-    return () => this.subs.delete(fn);
+    return () => {
+      this.subs.delete(fn);
+    };
   }
 
   emit(cmd: Command): void {

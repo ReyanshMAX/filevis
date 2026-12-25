@@ -1,180 +1,125 @@
-import { useRef, useEffect, useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { NodeType } from '../state/types';
-import { useAtlasStore } from '../state/store';
-import { getGeometry, NODE_SCALE } from './geometry-registry';
+import type { Node, NodeType } from '../state/types';
+import { MAX_NODES, useAtlasStore } from '../state/store';
+import { getGeometry } from './geometry-registry';
 import { positionsMap } from './positions-map';
-import { nodeScales, nodeEmissive, nodeAlphas } from './instance-overrides';
+import { nodeScales, nodeEmissive } from './instance-overrides';
+import { HOVER, SELECTED, crowdScale, nodeColor, nodeSize } from './node-visuals';
 import { commandBus } from '../input/command-bus';
 import { dragState } from '../input/drag-state';
 
-const MAX_INSTANCES = 512;
+const MAX_INSTANCES = MAX_NODES + 2; // children, the "+N more" node, the centre
+const ROOT_SCALE = 1.35;
 
-// All node types we create instanced meshes for
-const ALL_NODE_TYPES: NodeType[] = [
-  'folder',
-  'project',
-  'file',
-  'task',
-  'function',
-  'class',
-  'identifier',
-  'commit',
-  'branch',
-];
-
-// Color palette per RENDERING.md
-const COLOR_FOLDER_PROJECT = new THREE.Color('#2196F3');
-const COLOR_FILE = new THREE.Color('#4CDFE9');
-const COLOR_OTHER = new THREE.Color('#4CDFE9');
-const COLOR_HOVER = new THREE.Color('#FFF5E1');
-const COLOR_SELECTED = new THREE.Color('#FFE066');
-const COLOR_TRUNCATED = new THREE.Color('#7C8B95');
-
-function idleColor(type: NodeType): THREE.Color {
-  if (type === 'folder' || type === 'project') return COLOR_FOLDER_PROJECT;
-  if (type === 'file') return COLOR_FILE;
-  return COLOR_OTHER;
+/**
+ * Instance colours only tint diffuse, so with a shared emissive every node glowed the
+ * same and hover was invisible. This patch tints the glow and gathers it at the rim,
+ * which is what makes a solid read as a projection.
+ */
+function makeMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#ffffff',
+    emissiveIntensity: 0.9,
+    metalness: 0.1,
+    roughness: 0.45,
+    flatShading: true,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      #ifdef USE_COLOR
+        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 1.6);
+        totalEmissiveRadiance *= vColor.rgb * (0.35 + 1.8 * rim);
+      #endif`,
+    );
+  };
+  return material;
 }
 
-interface TypedMeshProps {
-  nodeType: NodeType;
+// The default sphere is computed once, on the first raycast, while nodes are still
+// bunched at the centre. Clicks would then miss everything outside it.
+const EVERYWHERE = new THREE.Sphere(new THREE.Vector3(), 1000);
+
+interface Item {
+  node: Node;
+  size: number;
+  color: THREE.Color;
 }
 
-function TypedInstancedMesh({ nodeType }: TypedMeshProps) {
+const matrix = new THREE.Matrix4();
+const tint = new THREE.Color();
+
+function TypedInstancedMesh({ type, items }: { type: NodeType; items: Item[] }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
-  const geometry = useMemo(() => getGeometry(nodeType), [nodeType]);
-
-  // Material per RENDERING.md — emissive color for glow; instance colors override diffuse only.
-  // SPEC-DEFER: setColorAt drives diffuse only, not emissive. Bloom carries the glow look until Phase 6.
-  const material = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: idleColor(nodeType),
-        emissive: idleColor(nodeType),
-        emissiveIntensity: 1.4,
-        metalness: 0.1,
-        roughness: 0.4,
-        transparent: true,
-        opacity: 0.85,
-      }),
-    [nodeType],
-  );
-
-  const currentNodes = useAtlasStore((s) => s.currentNodes);
-  const hoveredId = useAtlasStore((s) => s.hoveredId);
-  const selectedId = useAtlasStore((s) => s.selectedId);
-
-  // Nodes for this type
-  const typeNodes = useMemo(
-    () => currentNodes.filter((n) => n.node_type === nodeType),
-    [currentNodes, nodeType],
-  );
-
-  const scale = NODE_SCALE[nodeType];
-  const tempMatrix = useMemo(() => new THREE.Matrix4(), []);
-  const tempColor = useMemo(() => new THREE.Color(), []);
-
-  // Reset instance count when nodes change
-  useEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    mesh.count = typeNodes.length;
-  }, [typeNodes]);
+  const material = useMemo(makeMaterial, []);
 
   useFrame(() => {
     const mesh = meshRef.current;
     if (!mesh) return;
+    const { hoveredId, selectedId } = useAtlasStore.getState();
+    mesh.count = items.length;
+    mesh.boundingSphere = EVERYWHERE;
 
-    const count = typeNodes.length;
-    mesh.count = count;
-
-    for (let i = 0; i < count; i++) {
-      const node = typeNodes[i];
+    items.forEach(({ node, size, color }, i) => {
       const pos = positionsMap.get(node.id);
+      const s = pos ? size * (nodeScales.get(node.id) ?? 1) : 0;
+      matrix.makeScale(s, s, s);
+      if (pos) matrix.setPosition(pos);
+      mesh.setMatrixAt(i, matrix);
 
-      // Per-instance scale multiplier from animation overrides (default 1.0)
-      const scaleMult = nodeScales.get(node.id) ?? 1.0;
-      // Per-instance alpha from animation overrides (default 1.0 = fully visible)
-      const alpha = nodeAlphas.get(node.id) ?? 1.0;
-
-      if (pos && isFinite(pos.x) && isFinite(pos.y) && isFinite(pos.z) && alpha >= 0.01 && scaleMult > 0) {
-        const effectiveScale = scale * scaleMult;
-        tempMatrix.makeScale(effectiveScale, effectiveScale, effectiveScale);
-        tempMatrix.setPosition(pos.x, pos.y, pos.z);
-      } else {
-        // Hide: not yet positioned, faded out, zeroed by animation, or NaN from sim divergence
-        tempMatrix.makeScale(0, 0, 0);
-      }
-      mesh.setMatrixAt(i, tempMatrix);
-
-      // Per-instance color.
-      // nodeEmissive drives brightness by scaling the idle color (approximation —
-      // true per-instance emissive is deferred to Phase 6 shader work).
-      // SPEC-DEFER: MeshStandardMaterial emissive is shared; brightness via diffuse only.
-      const emissiveMult = nodeEmissive.get(node.id);
-
-      let color: THREE.Color;
-      if (node.id === '__truncated__' || node.metadata.truncated) {
-        color = COLOR_TRUNCATED;
-      } else if (node.id === selectedId) {
-        color = COLOR_SELECTED;
-      } else if (node.id === hoveredId) {
-        color = COLOR_HOVER;
-      } else {
-        color = tempColor.copy(idleColor(node.node_type));
-        // Brighten diffuse to approximate emissive pulse (clamped to white)
-        if (emissiveMult !== undefined && emissiveMult > 1.0) {
-          color.multiplyScalar(emissiveMult);
-        }
-      }
-      mesh.setColorAt(i, color);
-    }
-
+      tint.copy(node.id === selectedId ? SELECTED : node.id === hoveredId ? HOVER : color);
+      mesh.setColorAt(i, tint.multiplyScalar(nodeEmissive.get(node.id) ?? 1));
+    });
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) {
-      mesh.instanceColor.needsUpdate = true;
-    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   });
 
-  if (typeNodes.length === 0) return null;
+  const idAt = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
+    e.instanceId === undefined ? undefined : items[e.instanceId]?.node.id;
 
   return (
     <instancedMesh
       ref={meshRef}
-      args={[geometry, material, MAX_INSTANCES]}
+      args={[getGeometry(type), material, MAX_INSTANCES]}
       frustumCulled={false}
       onPointerOver={(e) => {
         e.stopPropagation();
-        const idx = e.instanceId;
-        if (idx !== undefined && typeNodes[idx]) {
-          commandBus.emit({ type: 'hover', nodeId: typeNodes[idx].id });
-        }
+        const nodeId = idAt(e);
+        if (nodeId) commandBus.emit({ type: 'hover', nodeId });
       }}
-      onPointerOut={(e) => {
-        e.stopPropagation();
-        commandBus.emit({ type: 'hover', nodeId: null });
-      }}
+      onPointerOut={() => commandBus.emit({ type: 'hover', nodeId: null })}
       onClick={(e) => {
         e.stopPropagation();
-        // Suppress select if pointer drag occurred (drag-vs-click threshold in mouse.ts)
-        if (dragState.isDragging) return;
-        const idx = e.instanceId;
-        if (idx !== undefined && typeNodes[idx]) {
-          commandBus.emit({ type: 'select', nodeId: typeNodes[idx].id });
-        }
+        const nodeId = idAt(e);
+        if (nodeId && !dragState.isDragging) commandBus.emit({ type: 'select', nodeId });
       }}
     />
   );
 }
 
+/** One instanced mesh per node type present in the level. */
 export default function Nodes() {
-  return (
-    <>
-      {ALL_NODE_TYPES.map((type) => (
-        <TypedInstancedMesh key={type} nodeType={type} />
-      ))}
-    </>
-  );
+  const root = useAtlasStore((s) => s.currentRoot);
+  const nodes = useAtlasStore((s) => s.currentNodes);
+
+  const byType = useMemo(() => {
+    const now = Date.now() / 1000;
+    const crowd = crowdScale(nodes.length);
+    const groups = new Map<NodeType, Item[]>();
+    const add = (node: Node, scale: number) => {
+      const list = groups.get(node.node_type) ?? [];
+      list.push({ node, size: nodeSize(node) * scale, color: nodeColor(node, now, new THREE.Color()) });
+      groups.set(node.node_type, list);
+    };
+    if (root) add(root, ROOT_SCALE);
+    for (const n of nodes) add(n, crowd);
+    return [...groups];
+  }, [root, nodes]);
+
+  return byType.map(([type, items]) => <TypedInstancedMesh key={type} type={type} items={items} />);
 }

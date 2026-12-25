@@ -1,20 +1,11 @@
-import { EffectComposer, Bloom, ChromaticAberration, Vignette } from '@react-three/postprocessing';
-import * as THREE from 'three';
+import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 
-const CHROMATIC_OFFSET = new THREE.Vector2(0.0008, 0.0008);
-
+/** multisampling defaults to 8, which integrated GPUs cannot afford at full resolution. */
 export function PostFX() {
   return (
-    <EffectComposer>
-      <Bloom
-        luminanceThreshold={0.4}
-        luminanceSmoothing={0.025}
-        intensity={0.8}
-        mipmapBlur
-        radius={0.6}
-      />
-      <ChromaticAberration offset={CHROMATIC_OFFSET} />
-      <Vignette eskil={false} offset={0.5} darkness={0.6} />
+    <EffectComposer multisampling={0}>
+      <Bloom luminanceThreshold={0.35} luminanceSmoothing={0.2} intensity={0.9} mipmapBlur radius={0.6} />
+      <Vignette eskil={false} offset={0.4} darkness={0.6} />
     </EffectComposer>
   );
 }

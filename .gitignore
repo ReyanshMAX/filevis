@@ -32,8 +32,13 @@ src-tauri/target/
 # Screenshots
 *.png
 *.jpg
+# App icons are needed by the Tauri build
+!src-tauri/icons/*.png
 
 # Secrets
 .env
 .env.*
 !.env.example
+
+# Local agent worktrees
+.claude/worktrees/

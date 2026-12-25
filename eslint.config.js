@@ -22,6 +22,8 @@ export default [
       'react-hooks': reactHooksPlugin,
     },
     rules: {
+      // TypeScript already reports undefined names, and it knows the DOM types.
+      'no-undef': 'off',
       ...tsPlugin.configs.recommended.rules,
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',

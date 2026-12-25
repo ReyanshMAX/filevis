@@ -15,6 +15,7 @@
     "fmt": "prettier --write \"src/**/*.{ts,tsx,css}\""
   },
   "dependencies": {
+    "@fontsource/barlow-semi-condensed": "^6.0.0",
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@mediapipe/tasks-vision": "^0.10.35",
     "@react-three/drei": "^10.7.7",
@@ -24,7 +25,6 @@
     "@tauri-apps/plugin-opener": "^2",
     "@tweenjs/tween.js": "^25.0.0",
     "d3-force-3d": "^3.0.6",
-    "groq-sdk": "^1.2.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "three": "^0.184.0",

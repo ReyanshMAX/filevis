@@ -1,10 +1,11 @@
-use git2::Repository;
 use std::path::PathBuf;
-use anyhow::{Result, anyhow};
-use async_trait::async_trait;
+
+use anyhow::{anyhow, Result};
+use git2::{Commit, ErrorCode, Oid, Repository};
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::adapters::Adapter;
-use crate::types::{AdapterResult, Edge, EdgeType, Node, NodeType};
+use crate::types::{AdapterResult, Edge, EdgeType, Node, NodePreview, NodeType};
 
 pub struct GitAdapter {
     repo_path: PathBuf,
@@ -12,98 +13,160 @@ pub struct GitAdapter {
 
 impl GitAdapter {
     pub fn new(repo_path: impl Into<PathBuf>) -> Self {
-        Self { repo_path: repo_path.into() }
+        Self {
+            repo_path: repo_path.into(),
+        }
+    }
+
+    fn open(&self) -> Result<Repository> {
+        Repository::open(&self.repo_path).map_err(|e| {
+            anyhow!(
+                "Could not open a git repository at {}: {}",
+                self.repo_path.display(),
+                e.message()
+            )
+        })
     }
 }
 
-#[async_trait]
-impl Adapter for GitAdapter {
-    fn name(&self) -> &'static str { "git" }
+fn find_commit<'r>(repo: &'r Repository, id: &str) -> Result<Commit<'r>> {
+    Oid::from_str(id)
+        .and_then(|oid| repo.find_commit(oid))
+        .map_err(|e| anyhow!("Commit {id} was not found: {}", e.message()))
+}
 
-    async fn root(&self) -> Result<Node> {
-        let repo = Repository::open(&self.repo_path)?;
-        let head = repo.head()?;
-        let commit = head.peel_to_commit()?;
-        let id = commit.id().to_string();
-        let short_msg = commit
+fn commit_to_node(commit: &Commit, parent_id: Option<String>) -> Node {
+    let id = commit.id().to_string();
+    Node {
+        parent_id,
+        node_type: NodeType::Commit,
+        label: commit
             .summary()
             .unwrap_or("(no message)")
             .chars()
             .take(72)
-            .collect::<String>();
-        Ok(Node {
-            id: id.clone(),
-            parent_id: None,
-            node_type: NodeType::Commit,
-            label: short_msg,
-            metadata: serde_json::json!({
-                "author": commit.author().name().unwrap_or("unknown"),
-                "timestamp": commit.time().seconds(),
-                "sha": &id[..7],
-            }),
-        })
+            .collect(),
+        metadata: serde_json::json!({
+            "author": commit.author().name().unwrap_or("unknown"),
+            "timestamp": commit.time().seconds(),
+            "sha": &id[..7],
+        }),
+        id,
+    }
+}
+
+/// Formats a commit time in the author's own time zone, as git does.
+fn format_time(when: git2::Time) -> String {
+    let offset =
+        UtcOffset::from_whole_seconds(when.offset_minutes() * 60).unwrap_or(UtcOffset::UTC);
+    let Some(date) = OffsetDateTime::from_unix_timestamp(when.seconds())
+        .ok()
+        .and_then(|d| d.checked_to_offset(offset))
+    else {
+        return "unknown".to_string();
+    };
+    let sign = if offset.is_negative() { '-' } else { '+' };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} {sign}{:02}:{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day(),
+        date.hour(),
+        date.minute(),
+        offset.whole_hours().abs(),
+        offset.minutes_past_hour().abs(),
+    )
+}
+
+impl Adapter for GitAdapter {
+    fn root(&self) -> Result<Node> {
+        let repo = self.open()?;
+        let commit = repo
+            .head()
+            .and_then(|head| head.peel_to_commit())
+            .map_err(|e| match e.code() {
+                ErrorCode::UnbornBranch => anyhow!(
+                    "This git repository has no commits yet: {}",
+                    self.repo_path.display()
+                ),
+                _ => anyhow!("Could not read the current commit: {}", e.message()),
+            })?;
+        Ok(commit_to_node(&commit, None))
     }
 
-    async fn list_children(&self, parent_id: &str) -> Result<AdapterResult> {
-        let repo = Repository::open(&self.repo_path)?;
-        let oid = git2::Oid::from_str(parent_id)
-            .map_err(|e| anyhow!(e.to_string()))?;
-        let commit = repo.find_commit(oid)?;
-
-        let mut nodes = Vec::new();
-        let mut edges = Vec::new();
-
-        for parent in commit.parents() {
-            let parent_id_str = parent.id().to_string();
-            let short_msg = parent
-                .summary()
-                .unwrap_or("(no message)")
-                .chars()
-                .take(72)
-                .collect::<String>();
-            nodes.push(Node {
-                id: parent_id_str.clone(),
-                parent_id: Some(parent_id.to_string()),
-                node_type: NodeType::Commit,
-                label: short_msg,
-                metadata: serde_json::json!({
-                    "author": parent.author().name().unwrap_or("unknown"),
-                    "timestamp": parent.time().seconds(),
-                    "sha": &parent_id_str[..7],
-                }),
-            });
-            edges.push(Edge {
+    fn list_children(&self, parent_id: &str) -> Result<AdapterResult> {
+        let repo = self.open()?;
+        let nodes: Vec<Node> = find_commit(&repo, parent_id)?
+            .parents()
+            .map(|parent| commit_to_node(&parent, Some(parent_id.to_string())))
+            .collect();
+        let edges = nodes
+            .iter()
+            .map(|node| Edge {
                 source: parent_id.to_string(),
-                target: parent_id_str,
+                target: node.id.clone(),
                 edge_type: EdgeType::Contains,
-            });
-        }
-
+            })
+            .collect();
         Ok(AdapterResult { nodes, edges })
     }
 
-    async fn get_node(&self, id: &str) -> Result<Node> {
-        let repo = Repository::open(&self.repo_path)?;
-        let oid = git2::Oid::from_str(id)
-            .map_err(|e| anyhow!(e.to_string()))?;
-        let commit = repo.find_commit(oid)?;
-        let id_str = commit.id().to_string();
-        let short_msg = commit
-            .summary()
-            .unwrap_or("(no message)")
-            .chars()
-            .take(72)
-            .collect::<String>();
-        Ok(Node {
-            id: id_str.clone(),
-            parent_id: None,
-            node_type: NodeType::Commit,
-            label: short_msg,
-            metadata: serde_json::json!({
-                "author": commit.author().name().unwrap_or("unknown"),
-                "timestamp": commit.time().seconds(),
-                "sha": &id_str[..7],
-            }),
+    fn get_node(&self, id: &str) -> Result<Node> {
+        let repo = self.open()?;
+        let commit = find_commit(&repo, id)?;
+        Ok(commit_to_node(&commit, None))
+    }
+
+    fn preview(&self, id: &str) -> Result<NodePreview> {
+        let repo = self.open()?;
+        let commit = find_commit(&repo, id)?;
+        let author = commit.author();
+        Ok(NodePreview::Text {
+            text: format!(
+                "{}\n\nAuthor: {}\nDate: {}",
+                String::from_utf8_lossy(commit.message_bytes()).trim(),
+                String::from_utf8_lossy(author.name_bytes()),
+                format_time(author.when()),
+            ),
+            truncated: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use git2::{Signature, Time};
+
+    #[test]
+    fn previews_message_author_and_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        // 2026-12-25 00:30 UTC, written in UTC-8.
+        let author = Signature::new("Ada", "ada@example.com", &Time::new(1_798_158_600, -480));
+        let author = author.unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &author,
+            &author,
+            "First\n\nBody\n",
+            &tree,
+            &[],
+        )
+        .unwrap();
+
+        let adapter = GitAdapter::new(dir.path());
+        let root = adapter.root().unwrap();
+        assert_eq!(root.label, "First");
+        assert_eq!(
+            adapter.preview(&root.id).unwrap(),
+            NodePreview::Text {
+                text: "First\n\nBody\n\nAuthor: Ada\nDate: 2026-12-24 16:30 -08:00".into(),
+                truncated: false,
+            }
+        );
     }
 }

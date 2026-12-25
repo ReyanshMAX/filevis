@@ -1,30 +1,82 @@
-use tauri::State;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{anyhow, bail, Result};
+use serde_json::Value;
+use tauri::{async_runtime::spawn_blocking, State};
 use tokio::sync::RwLock;
 
-use crate::adapters::{Adapter, filesystem::FilesystemAdapter, git::GitAdapter};
-use crate::types::{AdapterResult, Node};
+use crate::adapters::{filesystem::FilesystemAdapter, git::GitAdapter, Adapter};
+use crate::types::{AdapterResult, Node, NodePreview};
 
 pub struct AdapterRegistry {
-    pub adapter: RwLock<Box<dyn Adapter>>,
+    adapter: RwLock<Arc<dyn Adapter>>,
 }
 
 impl AdapterRegistry {
-    pub fn new(adapter: Box<dyn Adapter>) -> Self {
+    pub fn new(adapter: impl Adapter + 'static) -> Self {
         Self {
-            adapter: RwLock::new(adapter),
+            adapter: RwLock::new(Arc::new(adapter)),
         }
     }
+
+    /// Runs `task` with the active adapter on the blocking thread pool.
+    async fn run<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&dyn Adapter) -> Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        // Cloned so that slow file IO does not hold the lock.
+        let adapter = self.adapter.read().await.clone();
+        run_blocking(move || task(adapter.as_ref())).await
+    }
+
+    /// Replaces the active adapter, or keeps it if the new one cannot be opened.
+    async fn set(&self, name: String, config: Value) -> Result<(), String> {
+        let adapter = run_blocking(move || open_adapter(&name, &config)).await?;
+        *self.adapter.write().await = adapter;
+        Ok(())
+    }
+}
+
+async fn run_blocking<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T, String> {
+    spawn_blocking(task)
+        .await
+        .map_err(|e| format!("The file reader stopped unexpectedly: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// `ATLAS_ROOT` if it is set, otherwise the home directory.
+pub fn default_root() -> PathBuf {
+    std::env::var_os("ATLAS_ROOT")
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn open_adapter(name: &str, config: &Value) -> Result<Arc<dyn Adapter>> {
+    let path = match &config["path"] {
+        Value::Null => None,
+        Value::String(path) if path.trim().is_empty() => None,
+        Value::String(path) => Some(PathBuf::from(path)),
+        _ => bail!("The path must be text."),
+    };
+    let adapter: Arc<dyn Adapter> = match name {
+        "filesystem" => Arc::new(FilesystemAdapter::new(path.unwrap_or_else(default_root))),
+        "git" => Arc::new(GitAdapter::new(
+            path.ok_or_else(|| anyhow!("Choose a git repository folder."))?,
+        )),
+        other => bail!("Unknown adapter: {other}"),
+    };
+    adapter.root()?;
+    Ok(adapter)
 }
 
 #[tauri::command]
 pub async fn adapter_root(registry: State<'_, AdapterRegistry>) -> Result<Node, String> {
-    registry
-        .adapter
-        .read()
-        .await
-        .root()
-        .await
-        .map_err(|e| e.to_string())
+    registry.run(|adapter| adapter.root()).await
 }
 
 #[tauri::command]
@@ -33,12 +85,8 @@ pub async fn adapter_list_children(
     parent_id: String,
 ) -> Result<AdapterResult, String> {
     registry
-        .adapter
-        .read()
+        .run(move |adapter| adapter.list_children(&parent_id))
         .await
-        .list_children(&parent_id)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -46,40 +94,97 @@ pub async fn adapter_get_node(
     registry: State<'_, AdapterRegistry>,
     id: String,
 ) -> Result<Node, String> {
-    registry
-        .adapter
-        .read()
-        .await
-        .get_node(&id)
-        .await
-        .map_err(|e| e.to_string())
+    registry.run(move |adapter| adapter.get_node(&id)).await
+}
+
+#[tauri::command]
+pub async fn adapter_preview(
+    registry: State<'_, AdapterRegistry>,
+    id: String,
+) -> Result<NodePreview, String> {
+    registry.run(move |adapter| adapter.preview(&id)).await
 }
 
 #[tauri::command]
 pub async fn set_adapter(
     registry: State<'_, AdapterRegistry>,
     name: String,
-    config: serde_json::Value,
+    config: Value,
 ) -> Result<(), String> {
-    match name.as_str() {
-        "filesystem" => {
-            let path_str = config["path"]
-                .as_str()
-                .ok_or_else(|| "config.path must be a string".to_string())?;
-            let path = std::path::PathBuf::from(path_str);
-            let new_adapter = Box::new(FilesystemAdapter::new(path));
-            *registry.adapter.write().await = new_adapter;
-            Ok(())
+    registry.set(name, config).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tauri::async_runtime::block_on;
+    use tempfile::tempdir;
+
+    fn root_id(registry: &AdapterRegistry) -> String {
+        block_on(registry.run(|adapter| adapter.root())).unwrap().id
+    }
+
+    fn set(registry: &AdapterRegistry, name: &str, config: Value) -> Result<(), String> {
+        block_on(registry.set(name.to_string(), config))
+    }
+
+    #[test]
+    fn failed_set_adapter_keeps_the_old_one() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "").unwrap();
+        let empty_repo = tempdir().unwrap();
+        git2::Repository::init(empty_repo.path()).unwrap();
+
+        let registry = AdapterRegistry::new(FilesystemAdapter::new(dir.path().to_path_buf()));
+        let before = root_id(&registry);
+
+        for (name, config, message) in [
+            ("filesystem", json!({"path": file}), "Not a folder"),
+            (
+                "filesystem",
+                json!({"path": dir.path().join("missing")}),
+                "Not found",
+            ),
+            ("filesystem", json!({"path": 5}), "The path must be text"),
+            ("git", json!({"path": dir.path()}), "Could not open a git"),
+            (
+                "git",
+                json!({"path": empty_repo.path()}),
+                "This git repository has no commits",
+            ),
+            ("git", json!({}), "Choose a git repository"),
+            ("other", json!({}), "Unknown adapter"),
+        ] {
+            let error = set(&registry, name, config).unwrap_err();
+            assert!(error.starts_with(message), "{error}");
+            assert_eq!(root_id(&registry), before);
         }
-        "git" => {
-            let path_str = config["path"]
-                .as_str()
-                .ok_or_else(|| "config.path must be a string".to_string())?;
-            let path = std::path::PathBuf::from(path_str);
-            let new_adapter = Box::new(GitAdapter::new(path));
-            *registry.adapter.write().await = new_adapter;
-            Ok(())
+    }
+
+    #[test]
+    fn set_adapter_switches_folder() {
+        let (first, second) = (tempdir().unwrap(), tempdir().unwrap());
+        let registry = AdapterRegistry::new(FilesystemAdapter::new(first.path().to_path_buf()));
+        let before = root_id(&registry);
+        set(&registry, "filesystem", json!({"path": second.path()})).unwrap();
+        assert_ne!(root_id(&registry), before);
+    }
+
+    #[test]
+    fn filesystem_without_a_path_uses_the_default_root() {
+        let expected = FilesystemAdapter::new(default_root()).root().unwrap().id;
+        for config in [
+            json!({}),
+            json!(null),
+            json!({"path": null}),
+            json!({"path": " "}),
+        ] {
+            let dir = tempdir().unwrap();
+            let registry = AdapterRegistry::new(FilesystemAdapter::new(dir.path().to_path_buf()));
+            set(&registry, "filesystem", config).unwrap();
+            assert_eq!(root_id(&registry), expected);
         }
-        other => Err(format!("unknown adapter: {}", other)),
     }
 }
