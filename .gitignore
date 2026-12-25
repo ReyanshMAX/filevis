@@ -32,3 +32,8 @@ src-tauri/target/
 # Screenshots
 *.png
 *.jpg
+
+# Secrets
+.env
+.env.*
+!.env.example

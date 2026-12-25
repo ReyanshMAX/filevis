@@ -84,3 +84,58 @@ Session log. Append entries per phase; do not edit previous entries.
 - `npm install groq-sdk` — succeeded, 1 package added, 0 vulnerabilities.
 - `npm run typecheck` — passes, 0 errors.
 - Runtime path (SpeechRecognition availability, Groq API call, select→explode wiring) unverified in this session — requires running Tauri window with a real `VITE_GROQ_API_KEY` in `.env`. Manual acceptance (11.10) pending.
+
+---
+
+## Revival Phase 0 — Baseline (2026-12-25)
+
+Measured at `80daaae` on Windows 11, Intel integrated graphics (Core Ultra 7 155U), 60 Hz display.
+Nothing in `src/` or `src-tauri/` was changed.
+
+### Results
+| Check | Result |
+|---|---|
+| `npm ci` in a fresh clone | pass, 373 packages, 34 s |
+| `npm run typecheck` | pass, 0 errors |
+| `npm run lint` | **fail**, 87 errors (all `no-undef`: eslint config lacks browser globals), 3 warnings |
+| `vite build` | pass, 1,393.78 kB JS (394.33 kB gzip) |
+| `cargo check` | pass, 1 warning (`Adapter::name` unused) |
+| `npm run tauri dev` | launches; 28 nodes in store, **0 with a finite position**, 0 edges |
+| Browser (`:1420`) | 0 nodes; `invoke` undefined error, as expected without a Tauri shell |
+| Frame rate, no nodes visible | 35–45 fps; static-page control in the same window 59–60 fps |
+
+### Root cause of the invisible nodes (not in REVIVAL_PLAN or PROPOSAL)
+`spherical-force.ts` calls `forceSimulation(nodes).numDimensions(3)`. The constructor initialises
+nodes in 2D, and `numDimensions()` re-initialises forces but not nodes, so `vz` stays undefined and
+`z` is NaN after the first tick. Reproduced headlessly for every N tried, 1–201, and live in Tauri.
+It is deterministic, not the intermittent divergence PROPOSAL describes. `b61c623` escaped it because
+`initNodePositions` set `vz = 0` on the same objects the sim used; `122ce0e` split seeding and sim into
+two effects that rebuild the objects without velocities.
+
+Passing the dimension to the constructor, `forceSimulation(nodes, 3)`, gave no NaN headlessly, but the
+force constants are then wrong: 201 nodes settle at a median radius of 21.6–21.9 (target 5, camera at 8).
+The layout needs retuning together with the fix.
+
+### REVIVAL_PLAN diagnosis points that differ at HEAD
+The plan describes `e41d86d`; three later commits are on main.
+- C (camera): the sync half is fixed by `a9533ce`. Per-frame orientation writes to zustand remain.
+- I (labels): replaced by a per-frame DOM overlay in `f8e4486`. The remaining corner-pin is the NaN bug.
+- Diagnostic spheres: already removed in `a9533ce`.
+- E (empty folder): `_simAlphaRef` is 0 after a settled level, so by reading the code the lock needs a
+  sim interrupted mid-run. Not reproduced yet.
+- H (icons): the PNGs exist locally but `.gitignore` has `*.png`, so a fresh clone lacks them.
+- B, D, F, G hold by code reading. B also confirmed live: every contains edge is filtered.
+
+### Also found
+- `forceLink` throws `node not found` if an edge's source is not a sim node, so fixing B by only
+  exempting the root in validation would crash the sim.
+- `TweenManager.add` sets its own `onComplete`; tween.js keeps one callback, so callers' `onComplete`
+  handlers (including the override cleanup in `collapse.ts`) never run.
+- A build made with `.env` present contains the key (confirmed by searching `dist`).
+
+### Changed
+- `.env` untracked and added to `.gitignore`. The key is still in history (`122ce0e`).
+
+### Not tested
+Hand tracking, camera permission in WebView2, audio, `tauri build`, git adapter, the cause of the
+low frame rate.
