@@ -13,12 +13,7 @@ export interface Landmark {
   z: number;
 }
 
-export type GestureName =
-  | 'none'
-  | 'open_palm'
-  | 'pinching'
-  | 'pointing'
-  | 'push';
+export type GestureName = 'none' | 'open_palm' | 'pinching' | 'pointing' | 'push';
 
 export interface HandState {
   gesture: GestureName;
@@ -54,7 +49,9 @@ export function setCamera(cam: THREE.Camera): void {
 function palmCenter(lm: Landmark[]): Landmark {
   // Average of wrist(0), index-MCP(5), middle-MCP(9), ring-MCP(13), pinky-MCP(17)
   const indices = [0, 5, 9, 13, 17];
-  let x = 0, y = 0, z = 0;
+  let x = 0,
+    y = 0,
+    z = 0;
   for (const i of indices) {
     x += lm[i].x;
     y += lm[i].y;
@@ -78,7 +75,7 @@ function tipDist(lm: Landmark[], i: number, j: number): number {
 function isOpenPalm(lm: Landmark[]): boolean {
   const pc = palmCenter(lm);
   const tips = [4, 8, 12, 16, 20];
-  return tips.every((i) => dist3(lm[i], pc) > 0.10);
+  return tips.every((i) => dist3(lm[i], pc) > 0.1);
 }
 
 function isPinching(lm: Landmark[]): boolean {
@@ -87,7 +84,7 @@ function isPinching(lm: Landmark[]): boolean {
 
 function isPointing(lm: Landmark[]): boolean {
   // Index extended, middle/ring/pinky curled near their MCPs
-  const indexExtended = tipDist(lm, 8, 5) > 0.10;
+  const indexExtended = tipDist(lm, 8, 5) > 0.1;
   const middleCurled = dist3(lm[12], lm[9]) < 0.13;
   const ringCurled = dist3(lm[16], lm[13]) < 0.13;
   const pinkyCurled = dist3(lm[20], lm[17]) < 0.13;
@@ -100,7 +97,7 @@ function isPointing(lm: Landmark[]): boolean {
 
 function findNodeAtScreenPoint(
   nx: number, // normalized [0,1] image x (left→right)
-  ny: number, // normalized [0,1] image y (top→bottom)
+  ny: number // normalized [0,1] image y (top→bottom)
 ): string | null {
   if (!_camera) return null;
 
@@ -147,10 +144,7 @@ function makeHandState(): HandState {
 }
 
 // Exported so DebugHUD can read them
-export const handStates: [HandState, HandState] = [
-  makeHandState(),
-  makeHandState(),
-];
+export const handStates: [HandState, HandState] = [makeHandState(), makeHandState()];
 
 // Internal phase per hand (separate from exported state to avoid confusion)
 const handPhases: [GesturePhase, GesturePhase] = ['idle', 'idle'];
@@ -170,10 +164,10 @@ const prevPalmZ: [number, number] = [0, 0];
 // ---------------------------------------------------------------------------
 
 export interface GestureFrame {
-  landmarks: Landmark[][];      // filtered, one array per detected hand
-  handedness: string[];         // 'Left' | 'Right', parallel to landmarks
-  timestamp: number;            // performance.now() ms
-  dt: number;                   // ms since last frame
+  landmarks: Landmark[][]; // filtered, one array per detected hand
+  handedness: string[]; // 'Left' | 'Right', parallel to landmarks
+  timestamp: number; // performance.now() ms
+  dt: number; // ms since last frame
 }
 
 export function processGestureFrame(frame: GestureFrame): void {
@@ -316,10 +310,7 @@ export function processGestureFrame(frame: GestureFrame): void {
     const pc0 = palmCenter(lm0);
     const pc1 = palmCenter(lm1);
     const interHandDist = dist3(pc0, pc1);
-    const prevInterHandDist = dist3(
-      handStates[0].prevPalmCenter,
-      handStates[1].prevPalmCenter,
-    );
+    const prevInterHandDist = dist3(handStates[0].prevPalmCenter, handStates[1].prevPalmCenter);
     const delta = interHandDist - prevInterHandDist;
     if (Math.abs(delta) > 0.002) {
       commandBus.emit({ type: 'zoom', delta: delta * 10 });

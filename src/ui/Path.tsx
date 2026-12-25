@@ -5,7 +5,7 @@ import { useAtlasStore } from '../state/store';
 export function Path() {
   const root = useAtlasStore((s) => s.currentRoot);
   const crumbs = useAtlasStore((s) => s.breadcrumbs);
-  const total = useAtlasStore((s) => s.levelNodes.length);
+  const total = useAtlasStore((s) => s.levelTotal);
   if (!root) return null;
 
   return (
@@ -20,7 +20,9 @@ export function Path() {
         </ol>
       )}
       <h1>{root.label}</h1>
-      <p>{total === 0 ? 'Empty' : total === 1 ? '1 item' : `${total} items`}</p>
+      <p>
+        {total === 0 ? 'Empty' : total === 1 ? '1 item' : `${total.toLocaleString('en')} items`}
+      </p>
     </nav>
   );
 }

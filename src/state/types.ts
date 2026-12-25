@@ -9,8 +9,6 @@ export type NodeType =
   | 'commit'
   | 'branch';
 
-export type EdgeType = 'contains' | 'depends_on' | 'references';
-
 export interface Node {
   id: string;
   parent_id: string | null;
@@ -19,15 +17,10 @@ export interface Node {
   metadata: Record<string, unknown>;
 }
 
-export interface Edge {
-  source: string;
-  target: string;
-  edge_type: EdgeType;
-}
-
 export interface AdapterResult {
   nodes: Node[];
-  edges: Edge[];
+  /** How many children exist. More than nodes.length when the listing was cut short. */
+  total: number;
 }
 
 export const TRUNCATED_ID = '__truncated__';

@@ -78,7 +78,7 @@ export class SampleAdapter implements Adapter {
     if (!parent) throw new Error(`"${parentId}" is not in the sample project.`);
     const children = childrenOf.get(parentId);
     if (!children) throw new Error(`${parent.label} is a file, so it has nothing inside.`);
-    return { nodes: [...children], edges: [] };
+    return { nodes: [...children], total: children.length };
   }
 
   async preview(id: string): Promise<NodePreview> {

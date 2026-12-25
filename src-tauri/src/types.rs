@@ -24,24 +24,10 @@ pub enum NodeType {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Edge {
-    pub source: String,
-    pub target: String,
-    pub edge_type: EdgeType,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "snake_case")]
-pub enum EdgeType {
-    Contains,
-    DependsOn,
-    References,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AdapterResult {
     pub nodes: Vec<Node>,
-    pub edges: Vec<Edge>,
+    /// How many children exist. More than `nodes` when the listing was cut short.
+    pub total: usize,
 }
 
 /// Content for the detail panel. Mirrors `NodePreview` in `src/adapters/adapter.ts`.

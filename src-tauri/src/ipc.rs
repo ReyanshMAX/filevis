@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
@@ -11,12 +12,15 @@ use crate::types::{AdapterResult, Node, NodePreview};
 
 pub struct AdapterRegistry {
     adapter: RwLock<Arc<dyn Adapter>>,
+    /// Number of the latest `set` call. Older ones that finish late are dropped.
+    latest_set: AtomicU64,
 }
 
 impl AdapterRegistry {
     pub fn new(adapter: impl Adapter + 'static) -> Self {
         Self {
             adapter: RwLock::new(Arc::new(adapter)),
+            latest_set: AtomicU64::new(0),
         }
     }
 
@@ -32,8 +36,13 @@ impl AdapterRegistry {
 
     /// Replaces the active adapter, or keeps it if the new one cannot be opened.
     async fn set(&self, name: String, config: Value) -> Result<(), String> {
+        let ticket = self.latest_set.fetch_add(1, Ordering::SeqCst) + 1;
         let adapter = run_blocking(move || open_adapter(&name, &config)).await?;
-        *self.adapter.write().await = adapter;
+        let mut active = self.adapter.write().await;
+        if self.latest_set.load(Ordering::SeqCst) != ticket {
+            return Err("Another folder was opened instead.".to_string());
+        }
+        *active = adapter;
         Ok(())
     }
 }

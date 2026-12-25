@@ -35,7 +35,7 @@ function makeMaterial(): THREE.MeshStandardMaterial {
       #ifdef USE_COLOR
         float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 1.6);
         totalEmissiveRadiance *= vColor.rgb * (0.35 + 1.8 * rim);
-      #endif`,
+      #endif`
     );
   };
   return material;
@@ -113,7 +113,11 @@ export default function Nodes() {
     const groups = new Map<NodeType, Item[]>();
     const add = (node: Node, scale: number) => {
       const list = groups.get(node.node_type) ?? [];
-      list.push({ node, size: nodeSize(node) * scale, color: nodeColor(node, now, new THREE.Color()) });
+      list.push({
+        node,
+        size: nodeSize(node) * scale,
+        color: nodeColor(node, now, new THREE.Color()),
+      });
       groups.set(node.node_type, list);
     };
     if (root) add(root, ROOT_SCALE);

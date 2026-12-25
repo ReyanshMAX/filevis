@@ -67,7 +67,9 @@ export function DebugHUD({
     clone.style.opacity = '1';
     clone.style.pointerEvents = 'auto';
     clone.style.zIndex = 'auto';
-    clone.play().catch(() => { /* best-effort */ });
+    clone.play().catch(() => {
+      /* best-effort */
+    });
     container.appendChild(clone);
 
     return () => {
@@ -209,10 +211,7 @@ export function DebugHUD({
       </div>
 
       {/* Toggle button */}
-      <button
-        style={{ ...btn, marginTop: 6, padding: '4px 8px', fontSize: 11 }}
-        onClick={onToggle}
-      >
+      <button style={{ ...btn, marginTop: 6, padding: '4px 8px', fontSize: 11 }} onClick={onToggle}>
         {isHandTrackingActive ? 'Stop hand tracking' : 'Start hand tracking'}
       </button>
     </div>

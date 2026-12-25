@@ -21,6 +21,14 @@ interface Candidate {
 
 const _v = new THREE.Vector3();
 
+let placed: { id: string; x: number; y: number; w: number }[] = [];
+
+/** Node whose label is under a viewport point, so names are as clickable as shapes. */
+export function labelAt(x: number, y: number): string | null {
+  const hit = placed.find((p) => Math.abs(p.x - x) <= p.w / 2 && y >= p.y && y <= p.y + LINE_H);
+  return hit?.id ?? null;
+}
+
 function clip(label: string): string {
   return label.length > MAX_CHARS ? `${label.slice(0, MAX_CHARS - 1)}…` : label;
 }
@@ -68,7 +76,8 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
     camera.updateMatrixWorld();
     world.updateWorldMatrix(true, false);
 
-    const { currentRoot, currentNodes, hoveredId, selectedId, detailNode } = useAtlasStore.getState();
+    const { currentRoot, currentNodes, hoveredId, selectedId, detailNode } =
+      useAtlasStore.getState();
 
     // Leader line: ties the detail panel to its node.
     const anchor = detailNode && positionsMap.get(detailNode.id);
@@ -80,7 +89,7 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
       const box = panel.getBoundingClientRect();
       leader.current?.setAttribute(
         'points',
-        `${x},${y} ${box.left - 28},${box.top + 28} ${box.left},${box.top + 28}`,
+        `${x},${y} ${box.left - 28},${box.top + 28} ${box.left},${box.top + 28}`
       );
     } else {
       leader.current?.removeAttribute('points');
@@ -103,20 +112,21 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
         y: ((1 - _v.y) / 2) * size.height,
         z,
         // A label already on screen gets a small bonus, so neighbours do not flicker.
-        rank: (pinned ? 100 : node === currentRoot ? 50 : z) + (shown.current.has(node.id) ? 0.5 : 0),
+        rank:
+          (pinned ? 100 : node === currentRoot ? 50 : z) + (shown.current.has(node.id) ? 0.5 : 0),
       });
     };
     if (currentRoot) consider(currentRoot, 0.75);
     for (const n of currentNodes) consider(n, 0.5);
     candidates.sort((a, b) => b.rank - a.rank);
 
-    const placed: { x: number; y: number; w: number }[] = [];
+    placed = [];
     shown.current.clear();
     for (const c of candidates) {
       if (placed.length >= MAX_LABELS) break;
       const w = Math.min(c.node.label.length, MAX_CHARS) * CHAR_W + 8;
       const clash = placed.some(
-        (p) => Math.abs(p.x - c.x) < (p.w + w) / 2 && Math.abs(p.y - c.y) < LINE_H,
+        (p) => Math.abs(p.x - c.x) < (p.w + w) / 2 && Math.abs(p.y - c.y) < LINE_H
       );
       if (clash) continue;
       const el = pool.current[placed.length];
@@ -125,10 +135,11 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
       el.style.display = 'block';
       el.style.opacity = c.rank >= 50 ? '1' : (0.45 + 0.055 * (c.z + 5)).toFixed(2);
       el.style.transform = `translate(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px) translate(-50%,0)`;
-      placed.push({ x: c.x, y: c.y, w });
+      placed.push({ id: c.node.id, x: c.x, y: c.y, w });
       shown.current.add(c.node.id);
     }
-    for (let i = placed.length; i < pool.current.length; i++) pool.current[i].style.display = 'none';
+    for (let i = placed.length; i < pool.current.length; i++)
+      pool.current[i].style.display = 'none';
   });
 
   return null;

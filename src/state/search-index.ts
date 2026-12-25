@@ -1,13 +1,27 @@
 /**
  * Background index of the opened tree, so search reaches folders not visited yet.
- * Walks breadth-first through the normal adapter calls, within a fixed node budget.
+ * Walks breadth-first through the normal adapter calls, within a node budget. Opening a
+ * folder by hand extends the budget, so search is always deep around where you are.
  */
+import { create } from 'zustand';
 import { adapter } from '../adapters';
-import { isContainer } from './types';
+import type { Level } from './store';
+import { isContainer, metaNumber } from './types';
 import type { Node } from './types';
 
-const MAX_INDEXED = 5000;
-const SKIP = new Set(['node_modules', 'target', 'dist', 'build', '__pycache__', 'venv', '$RECYCLE.BIN']);
+const BUDGET = 15_000;
+const EXTRA_PER_OPEN = 3_000;
+/** Folders this full are listed only when opened. One of them could eat the whole budget. */
+const HUGE_FOLDER = 2_000;
+const SKIP = new Set([
+  'node_modules',
+  'target',
+  'dist',
+  'build',
+  '__pycache__',
+  'venv',
+  'site-packages',
+]);
 
 interface Entry {
   node: Node;
@@ -15,42 +29,90 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
-const children = new Map<string, Node[]>();
+const levels = new Map<string, Level>();
+let queue: Node[] = [];
+let budget = 0;
 let run = 0;
+let walking = false;
 
-function add(parentId: string, nodes: Node[]): void {
-  children.set(parentId, nodes);
-  for (const node of nodes) if (!entries.has(node.id)) entries.set(node.id, { node, parentId });
+interface IndexStatus {
+  /** Bumped as entries arrive, so open search results refresh. */
+  version: number;
+  size: number;
+  /** False while walking, and when the budget ran out before the tree did. */
+  complete: boolean;
 }
 
-/** Restart the index from a freshly loaded root. */
-export async function buildIndex(root: Node, firstLevel: Node[]): Promise<void> {
-  const id = ++run;
-  entries.clear();
-  children.clear();
-  entries.set(root.id, { node: root, parentId: null });
-  add(root.id, firstLevel);
-  // Commits form a chain, not a tree worth walking ahead of time.
-  if (root.node_type === 'commit') return;
+export const useIndexStatus = create<IndexStatus>(() => ({ version: 0, size: 0, complete: false }));
 
-  const queue = firstLevel.filter((n) => isContainer(n) && !SKIP.has(n.label));
-  for (let i = 0; i < queue.length && entries.size < MAX_INDEXED; i++) {
+function publish(): void {
+  const complete = queue.length === 0 && !walking;
+  useIndexStatus.setState((s) => ({ version: s.version + 1, size: entries.size, complete }));
+}
+
+function add(level: Level): Node[] {
+  levels.set(level.root.id, level);
+  for (const node of level.nodes) {
+    if (!entries.has(node.id)) entries.set(node.id, { node, parentId: level.root.id });
+  }
+  return level.nodes.filter(
+    (n) =>
+      isContainer(n) &&
+      !levels.has(n.id) &&
+      !SKIP.has(n.label) &&
+      (metaNumber(n, 'child_count') ?? 0) <= HUGE_FOLDER
+  );
+}
+
+async function walk(id: number): Promise<void> {
+  if (walking) return;
+  walking = true;
+  let sincePublish = 0;
+  while (queue.length > 0 && entries.size < budget) {
+    const folder = queue.shift() as Node;
+    if (levels.has(folder.id)) continue;
     try {
-      const { nodes } = await adapter.listChildren(queue[i].id);
+      const result = await adapter.listChildren(folder.id);
       if (id !== run) return;
-      add(queue[i].id, nodes);
-      for (const n of nodes) if (isContainer(n) && !SKIP.has(n.label)) queue.push(n);
+      queue.push(...add({ root: folder, ...result }));
     } catch {
       // Unreadable folder. Opening it directly shows the reason.
+      if (id !== run) return;
     }
-    if (i % 20 === 19) await new Promise((r) => setTimeout(r));
-    if (id !== run) return;
+    if (++sincePublish === 40) {
+      sincePublish = 0;
+      publish();
+      await new Promise((r) => setTimeout(r));
+      if (id !== run) return;
+    }
   }
+  walking = false;
+  publish();
 }
 
-/** Record a level opened by hand, which may lie beyond the budget. */
-export function indexLevel(root: Node, nodes: Node[]): void {
-  if (entries.has(root.id)) add(root.id, nodes);
+/** Restart the index from a freshly loaded top level. */
+export function buildIndex(top: Level): void {
+  run++;
+  walking = false;
+  entries.clear();
+  levels.clear();
+  budget = BUDGET;
+  entries.set(top.root.id, { node: top.root, parentId: null });
+  const folders = add(top);
+  // Commits form a chain, not a tree worth walking ahead of time.
+  queue = top.root.node_type === 'commit' ? [] : folders;
+  publish();
+  void walk(run);
+}
+
+/** Record a level opened by hand and look inside its folders next. */
+export function indexLevel(level: Level): void {
+  if (!entries.has(level.root.id)) return;
+  const folders = add(level);
+  if (level.root.node_type !== 'commit') queue.unshift(...folders);
+  budget = Math.max(budget, entries.size + EXTRA_PER_OPEN);
+  publish();
+  void walk(run);
 }
 
 export function indexedNodes(): Iterable<Entry> {
@@ -62,15 +124,14 @@ export function labelOf(id: string | null): string {
 }
 
 /** Every folder from the top level down to the one holding `id`, with its contents. */
-export function pathTo(id: string): { root: Node; nodes: Node[] }[] | null {
-  const path: { root: Node; nodes: Node[] }[] = [];
+export function pathTo(id: string): Level[] | null {
+  const path: Level[] = [];
   let parentId = entries.get(id)?.parentId ?? null;
   while (parentId) {
-    const entry = entries.get(parentId);
-    const nodes = children.get(parentId);
-    if (!entry || !nodes) return null;
-    path.unshift({ root: entry.node, nodes });
-    parentId = entry.parentId;
+    const level = levels.get(parentId);
+    if (!level) return null;
+    path.unshift(level);
+    parentId = entries.get(parentId)?.parentId ?? null;
   }
   return path.length > 0 ? path : null;
 }

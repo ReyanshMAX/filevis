@@ -24,8 +24,12 @@ export default function Edges() {
   const lines = useMemo(() => dynamicGeometry(MAX_EDGES * 2), []);
   const points = useMemo(() => dynamicGeometry(MAX_EDGES), []);
   const seeds = useMemo(
-    () => Array.from({ length: MAX_EDGES }, () => ({ speed: 0.15 + Math.random() * 0.2, phase: Math.random() })),
-    [],
+    () =>
+      Array.from({ length: MAX_EDGES }, () => ({
+        speed: 0.15 + Math.random() * 0.2,
+        phase: Math.random(),
+      })),
+    []
   );
 
   useFrame(({ clock }) => {
@@ -46,7 +50,12 @@ export default function Edges() {
         line.setXYZ(n * 2, from.x, from.y, from.z);
         line.setXYZ(n * 2 + 1, x, y, z);
         const f = (t * seeds[n].speed + seeds[n].phase) % 1;
-        point.setXYZ(n, from.x + (x - from.x) * f, from.y + (y - from.y) * f, from.z + (z - from.z) * f);
+        point.setXYZ(
+          n,
+          from.x + (x - from.x) * f,
+          from.y + (y - from.y) * f,
+          from.z + (z - from.z) * f
+        );
         n++;
       }
     }

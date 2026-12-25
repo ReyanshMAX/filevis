@@ -7,8 +7,8 @@ export function Status() {
   const status = useAtlasStore((s) => s.status);
   const error = useAtlasStore((s) => s.error);
   const notice = useAtlasStore((s) => s.notice);
-  const hasRoot = useAtlasStore((s) => s.currentRoot !== null);
   const empty = useAtlasStore((s) => s.currentRoot !== null && s.levelNodes.length === 0);
+  const isCommit = useAtlasStore((s) => s.currentRoot?.node_type === 'commit');
   const canGoBack = useAtlasStore((s) => s.breadcrumbs.length > 0);
   const [dismissedAt, setDismissedAt] = useState(0);
 
@@ -20,7 +20,7 @@ export function Status() {
 
   return (
     <div className="status" role="status">
-      {status === 'loading' && !hasRoot && <p>Reading files…</p>}
+      {status === 'loading' && <p>Reading files…</p>}
       {status === 'error' && (
         <div>
           <p>{error}</p>
@@ -28,7 +28,10 @@ export function Status() {
         </div>
       )}
       {status === 'ready' && empty && (
-        <p>This folder is empty.{canGoBack && ' Right-click or press Backspace to go back.'}</p>
+        <p>
+          {isCommit ? 'This is the first commit.' : 'This folder is empty.'}
+          {canGoBack && ' Right-click or press Backspace to go back.'}
+        </p>
       )}
       {notice && notice.at !== dismissedAt && <p>{notice.text}</p>}
     </div>

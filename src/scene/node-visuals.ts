@@ -44,5 +44,7 @@ export function recency(node: Node, nowSeconds: number): number {
 
 export function nodeColor(node: Node, nowSeconds: number, out: THREE.Color): THREE.Color {
   if (node.id === TRUNCATED_ID) return out.copy(TRUNCATED);
-  return out.copy(STALE).lerp(isContainer(node) ? FOLDER : FILE, 0.35 + 0.65 * recency(node, nowSeconds));
+  return out
+    .copy(STALE)
+    .lerp(isContainer(node) ? FOLDER : FILE, 0.35 + 0.65 * recency(node, nowSeconds));
 }

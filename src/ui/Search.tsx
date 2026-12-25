@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTyping } from '../input/is-typing';
 import { activate, focusNode } from '../state/navigation';
-import { indexedNodes, labelOf } from '../state/search-index';
+import { indexedNodes, labelOf, useIndexStatus } from '../state/search-index';
 import { useAtlasStore } from '../state/store';
 import type { Node } from '../state/types';
 import { isContainer } from '../state/types';
@@ -23,17 +23,25 @@ export function Search() {
   const input = useRef<HTMLInputElement>(null);
   const root = useAtlasStore((s) => s.currentRoot);
 
+  const { version, size, complete } = useIndexStatus();
+
   const hits = useMemo(() => {
     const found: Hit[] = [];
     for (const { node, parentId } of indexedNodes()) {
       const score = parentId === null ? null : fuzzyScore(query, node.label);
       // Matches in the open folder win ties.
       if (score !== null) {
-        found.push({ node, where: labelOf(parentId), score: score + (parentId === root?.id ? 100 : 0) });
+        found.push({
+          node,
+          where: labelOf(parentId),
+          score: score + (parentId === root?.id ? 100 : 0),
+        });
       }
     }
     return found.sort((a, b) => b.score - a.score).slice(0, MAX_RESULTS);
-  }, [query, root]);
+    // version: the index grows in place while folders are being read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, root, version]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -114,7 +122,13 @@ export function Search() {
               <small>in {h.where}</small>
             </li>
           ))}
-          {hits.length === 0 && <li className="none">Nothing here matches “{query.trim()}”</li>}
+          {hits.length === 0 && (
+            <li className="none">
+              {complete
+                ? `Nothing here matches “${query.trim()}”`
+                : `Not in the first ${size.toLocaleString('en')} items. Open a folder to look deeper.`}
+            </li>
+          )}
         </ul>
       )}
     </div>

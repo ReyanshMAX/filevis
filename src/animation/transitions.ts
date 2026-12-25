@@ -14,12 +14,13 @@ import * as TWEEN from '@tweenjs/tween.js';
 import * as THREE from 'three';
 import { adapter } from '../adapters';
 import { audioEngine } from '../audio/synth';
+import { SPHERE_RADIUS } from '../layout/spherical-force';
 import { seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
 import { cameraRig } from '../scene/camera-rig';
 import { clearInstanceOverrides, nodeEmissive, nodeScales } from '../scene/instance-overrides';
 import { crowdScale } from '../scene/node-visuals';
 import { positionsMap } from '../scene/positions-map';
-import type { Breadcrumb } from '../state/store';
+import type { Breadcrumb, Level } from '../state/store';
 import { useAtlasStore } from '../state/store';
 import { indexLevel } from '../state/search-index';
 import type { AdapterResult, Node } from '../state/types';
@@ -30,11 +31,19 @@ const SPAWN_MS = 420;
 const STAGGER_TOTAL_MS = 260;
 const PULL_MS = 340;
 const RESTORE_MS = 480;
+/** Say what is happening once a folder has taken this long to list. */
+const SLOW_MS = 700;
 
 const { In, Out } = TWEEN.Easing.Cubic;
 const CENTRE = new THREE.Vector3(0, 0, 0);
 
 let epoch = 0;
+
+/** True until another transition starts. Take one before awaiting anything. */
+export function beginRun(): () => boolean {
+  const run = ++epoch;
+  return () => run === epoch;
+}
 
 /** Stop whatever is running and invalidate it. */
 export function cancelTransitions(): void {
@@ -61,20 +70,25 @@ function scaleNode(id: string, to: number, ms: number, wait = 0, easing = Out): 
 }
 
 /** Swap in a level whose nodes start at the centre, and let them burst outward. */
-export function presentLevel(root: Node, nodes: Node[], breadcrumbs: Breadcrumb[]): void {
+export function presentLevel(level: Level, breadcrumbs: Breadcrumb[]): void {
   tweenManager.cancelAll();
   stopLayout();
   clearInstanceOverrides();
   positionsMap.clear();
-  useAtlasStore.getState().setLevel(root, nodes, breadcrumbs);
+  useAtlasStore.getState().setLevel(level, breadcrumbs);
 
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  positionsMap.set(root.id, new THREE.Vector3());
+  positionsMap.set(level.root.id, new THREE.Vector3());
   seedAtCentre(ids);
   ids.forEach((id, i) => {
     nodeScales.set(id, 0);
     scaleNode(id, 1, SPAWN_MS, (i / ids.length) * STAGGER_TOTAL_MS);
   });
+  settle();
+}
+
+function settle(): void {
+  const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
   startLayout(ids, 0.6 * crowdScale(ids.length));
 }
 
@@ -82,17 +96,19 @@ export async function openNode(node: Node): Promise<void> {
   const store = useAtlasStore.getState();
   const parent = store.currentRoot;
   if (store.phase !== 'idle' || !parent) return;
-  const run = ++epoch;
+  const isCurrent = beginRun();
 
   const crumb: Breadcrumb = {
     root: parent,
     nodes: store.levelNodes,
+    total: store.levelTotal,
     positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
     orientation: cameraRig.orientation.clone(),
   };
 
   store.setPhase('charging');
   store.setSelected(node.id);
+  store.setDetail(null);
   audioEngine.playCharge();
   stopLayout();
   moveNode(node.id, CENTRE, CHARGE_MS, TWEEN.Easing.Cubic.InOut);
@@ -108,11 +124,15 @@ export async function openNode(node: Node): Promise<void> {
 
   const children = adapter.listChildren(node.id).then(
     (result): AdapterResult | Error => result,
-    (err: unknown) => new Error(err instanceof Error ? err.message : String(err)),
+    (err: unknown) => new Error(err instanceof Error ? err.message : String(err))
   );
+  const slow = setTimeout(() => {
+    if (isCurrent()) store.notify(`Opening ${node.label}…`);
+  }, SLOW_MS);
   await delay(CHARGE_MS);
   const result = await children;
-  if (run !== epoch) return;
+  clearTimeout(slow);
+  if (!isCurrent()) return;
 
   if (result instanceof Error) {
     restoreLevel(crumb, store.breadcrumbs, node.id);
@@ -120,21 +140,21 @@ export async function openNode(node: Node): Promise<void> {
     return;
   }
 
-  indexLevel(node, result.nodes);
+  indexLevel({ root: node, ...result });
   store.setPhase('bursting');
   audioEngine.playBurst();
-  presentLevel(node, result.nodes, [...store.breadcrumbs, crumb]);
+  presentLevel({ root: node, ...result }, [...store.breadcrumbs, crumb]);
   if (node.node_type === 'commit') store.setDetail(node);
   await delay(SPAWN_MS);
-  if (run !== epoch) return;
+  if (!isCurrent()) return;
   store.setPhase('settling');
   await delay(STAGGER_TOTAL_MS);
-  if (run === epoch) store.setPhase('idle');
+  if (isCurrent()) store.setPhase('idle');
 }
 
 /** Bring back a level at its saved layout. `from` is the node that grows out of the centre. */
 function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string): void {
-  const run = ++epoch;
+  const isCurrent = beginRun();
   tweenManager.cancelAll();
   stopLayout();
   const store = useAtlasStore.getState();
@@ -152,7 +172,7 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
     positionsMap.get(from)?.set(0, 0, 0);
     moveNode(from, home, RESTORE_MS, Out);
   }
-  store.setLevel(crumb.root, crumb.nodes, breadcrumbs);
+  store.setLevel(crumb, breadcrumbs);
 
   const start = cameraRig.orientation.clone();
   cameraRig.velocity.x = cameraRig.velocity.y = 0;
@@ -162,7 +182,13 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
   });
 
   void delay(RESTORE_MS).then(() => {
-    if (run === epoch) store.setPhase('idle');
+    if (!isCurrent()) return;
+    store.setPhase('idle');
+    // The level was left before its nodes had settled, so let them finish.
+    const unsettled = [...crumb.positions].some(
+      ([id, p]) => id !== crumb.root.id && Math.abs(p.length() - SPHERE_RADIUS) > 0.4
+    );
+    if (unsettled) settle();
   });
 }
 
@@ -172,19 +198,19 @@ export async function closeTo(index?: number): Promise<void> {
   const { breadcrumbs, currentRoot, phase } = store;
   if (phase === 'charging' && index === undefined) {
     // Interrupt an open that has not swapped levels yet.
-    const nodeId = store.selectedId;
-    if (!currentRoot || !nodeId) return;
+    if (!currentRoot) return;
     cancelTransitions();
-    nodeScales.clear();
-    nodeEmissive.clear();
-    presentLevel(currentRoot, store.levelNodes, breadcrumbs);
+    presentLevel(
+      { root: currentRoot, nodes: store.levelNodes, total: store.levelTotal },
+      breadcrumbs
+    );
     store.setPhase('idle');
     return;
   }
   const target = index ?? breadcrumbs.length - 1;
   const crumb = breadcrumbs[target];
   if (phase !== 'idle' || !crumb || !currentRoot) return;
-  const run = ++epoch;
+  const isCurrent = beginRun();
 
   store.setPhase('collapsing');
   audioEngine.playCollapse();
@@ -194,7 +220,7 @@ export async function closeTo(index?: number): Promise<void> {
     scaleNode(n.id, 0, PULL_MS, 0, In);
   }
   await delay(PULL_MS);
-  if (run !== epoch) return;
+  if (!isCurrent()) return;
   const from = breadcrumbs[target + 1]?.root ?? currentRoot;
   restoreLevel(crumb, breadcrumbs.slice(0, target), from.id);
 }

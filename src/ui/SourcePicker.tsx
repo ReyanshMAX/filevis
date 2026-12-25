@@ -7,7 +7,6 @@ import { useAtlasStore } from '../state/store';
 export function SourcePicker() {
   const [source, setSource] = useState<Source>(lastSource);
   const topId = useAtlasStore((s) => s.breadcrumbs[0]?.root.id ?? s.currentRoot?.id);
-  const busy = useAtlasStore((s) => s.status === 'loading');
 
   // Show the folder that actually opened, e.g. home when the path was left empty.
   useEffect(() => {
@@ -38,7 +37,7 @@ export function SourcePicker() {
         value={source.path}
         onChange={(e) => setSource({ ...source, path: e.target.value })}
       />
-      <button disabled={busy}>Open</button>
+      <button>Open</button>
     </form>
   );
 }

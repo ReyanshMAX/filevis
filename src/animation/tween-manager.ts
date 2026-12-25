@@ -17,7 +17,10 @@ export interface TweenSpec {
 class TweenManager {
   private groups = new Map<TweenTag, TWEEN.Group>();
 
-  run(tag: TweenTag, { ms, delay = 0, easing = TWEEN.Easing.Cubic.Out, onUpdate }: TweenSpec): void {
+  run(
+    tag: TweenTag,
+    { ms, delay = 0, easing = TWEEN.Easing.Cubic.Out, onUpdate }: TweenSpec
+  ): void {
     let group = this.groups.get(tag);
     if (!group) {
       group = new TWEEN.Group();

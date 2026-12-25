@@ -80,7 +80,12 @@ export function createSimulation(nodes: SimNode[], nodeRadius: number): Simulati
   // SPEC-DEFER: d3-force-3d ships no types
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (forceSimulation as any)(nodes, 3)
-    .force('charge', forceManyBody().strength(-8 / Math.max(nodes.length, 4)).distanceMin(0.5))
+    .force(
+      'charge',
+      forceManyBody()
+        .strength(-8 / Math.max(nodes.length, 4))
+        .distanceMin(0.5)
+    )
     .force('sphere', sphereConstraint(SPHERE_RADIUS, 0.05))
     .force('collide', forceCollide(nodeRadius).strength(0.5))
     .force('limit', speedLimit(0.22))

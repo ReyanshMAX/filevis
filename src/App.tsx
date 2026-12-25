@@ -6,8 +6,11 @@ import { wireAudio } from './audio/wire-audio';
 import { handStates } from './input/gesture-classifier';
 import { useHandTracking } from './input/hands';
 import { isTyping } from './input/is-typing';
+import { commandBus } from './input/command-bus';
+import { dragState } from './input/drag-state';
 import { useMouseInput } from './input/mouse';
 import { DebugHUD } from './scene/DebugHUD';
+import { labelAt } from './scene/Labels';
 import Scene from './scene/Scene';
 import { loadInitial } from './state/navigation';
 import { Detail } from './ui/Detail';
@@ -68,6 +71,12 @@ function Hands() {
   );
 }
 
+/** Clicks that hit no shape may still be on a label. */
+function selectLabel(e: MouseEvent) {
+  const nodeId = e.type === 'click' && !dragState.isDragging ? labelAt(e.clientX, e.clientY) : null;
+  if (nodeId) commandBus.emit({ type: 'select', nodeId });
+}
+
 export default function App() {
   const stage = useRef<HTMLDivElement>(null);
   useMouseInput(stage);
@@ -80,7 +89,11 @@ export default function App() {
   return (
     <>
       <div ref={stage} className="stage">
-        <Canvas dpr={[1, 1.5]} gl={{ antialias: false, powerPreference: 'high-performance' }}>
+        <Canvas
+          dpr={[1, 1.5]}
+          gl={{ antialias: false, powerPreference: 'high-performance' }}
+          onPointerMissed={selectLabel}
+        >
           <Scene />
         </Canvas>
       </div>

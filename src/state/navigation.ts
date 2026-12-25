@@ -1,14 +1,20 @@
 /** User-level navigation. The only module that loads data into the store. */
 import { adapter, tauriAdapter } from '../adapters';
 import * as THREE from 'three';
-import { cancelTransitions, closeTo, openNode, presentLevel } from '../animation/transitions';
+import {
+  beginRun,
+  cancelTransitions,
+  closeTo,
+  openNode,
+  presentLevel,
+} from '../animation/transitions';
 import { SPHERE_RADIUS, sphereDirections } from '../layout/spherical-force';
 import { flyToNode } from '../scene/camera-rig';
 import { delay } from '../animation/tween-manager';
 import { positionsMap } from '../scene/positions-map';
 import { buildIndex, pathTo } from './search-index';
 import { capNodes, useAtlasStore } from './store';
-import type { Breadcrumb } from './store';
+import type { Breadcrumb, Level } from './store';
 import { TRUNCATED_ID, isContainer } from './types';
 import type { Node } from './types';
 
@@ -38,22 +44,25 @@ function message(err: unknown): string {
 }
 
 /** Load a source as the new top level. The current scene stays up if it fails. */
-export async function loadSource(source: Source): Promise<boolean> {
+export async function loadSource(requested: Source): Promise<boolean> {
+  // Explorer's "Copy as path" wraps the path in quotes.
+  const source = { ...requested, path: requested.path.trim().replace(/^"(.*)"$/, '$1') };
   const id = ++loadId;
   const store = useAtlasStore.getState();
   store.setStatus('loading');
   try {
     await tauriAdapter?.open(source.type, source.path);
+    if (id !== loadId) return false;
     const root = await adapter.root();
-    const { nodes } = await adapter.listChildren(root.id);
+    const level: Level = { root, ...(await adapter.listChildren(root.id)) };
     if (id !== loadId) return false;
     cancelTransitions();
-    presentLevel(root, nodes, []);
+    presentLevel(level, []);
     store.setPhase('idle');
     store.setStatus('ready');
-    void buildIndex(root, nodes);
+    buildIndex(level);
     if (tauriAdapter) {
-      localStorage.setItem(LAST_SOURCE_KEY, JSON.stringify({ ...source, path: source.path && root.id }));
+      localStorage.setItem(LAST_SOURCE_KEY, JSON.stringify(source));
     }
     return true;
   } catch (err) {
@@ -87,7 +96,7 @@ export function activate(nodeId: string): void {
     return;
   }
   if (nodeId === TRUNCATED_ID) {
-    const hidden = store.levelNodes.length - store.currentNodes.length + 1;
+    const hidden = store.levelTotal - store.currentNodes.length + 1;
     store.notify(`${hidden} more not shown. Search finds them by name.`);
     return;
   }
@@ -102,13 +111,13 @@ export function activate(nodeId: string): void {
 }
 
 /** A level that was never on screen, laid out where the simulation would settle it. */
-function asBreadcrumb({ root, nodes }: { root: Node; nodes: Node[] }): Breadcrumb {
-  const shown = capNodes(root, nodes);
-  const positions = new Map([[root.id, new THREE.Vector3()]]);
+function asBreadcrumb(level: Level): Breadcrumb {
+  const shown = capNodes(level);
+  const positions = new Map([[level.root.id, new THREE.Vector3()]]);
   sphereDirections(shown.length).forEach(([x, y, z], i) =>
-    positions.set(shown[i].id, new THREE.Vector3(x, y, z).multiplyScalar(SPHERE_RADIUS)),
+    positions.set(shown[i].id, new THREE.Vector3(x, y, z).multiplyScalar(SPHERE_RADIUS))
   );
-  return { root, nodes, positions, orientation: new THREE.Quaternion() };
+  return { ...level, positions, orientation: new THREE.Quaternion() };
 }
 
 /** Turn to a node anywhere in the indexed tree, opening its folder first if needed. */
@@ -119,9 +128,11 @@ export async function focusNode(node: Node): Promise<void> {
     const path = pathTo(node.id);
     const here = path?.pop();
     if (!path || !here) return;
+    const isCurrent = beginRun();
     store.setPhase('settling');
-    presentLevel(here.root, here.nodes, path.map(asBreadcrumb));
+    presentLevel(here, path.map(asBreadcrumb));
     await delay(500);
+    if (!isCurrent()) return;
     store.setPhase('idle');
   }
   if (positionsMap.has(node.id)) flyToNode(node.id);

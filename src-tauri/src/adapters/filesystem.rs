@@ -7,10 +7,12 @@ use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 
-use crate::types::{AdapterResult, Edge, EdgeType, Node, NodePreview, NodeType};
+use crate::types::{AdapterResult, Node, NodePreview, NodeType};
 
 use super::Adapter;
 
+/// Most children returned for one folder, and the most counted for `child_count`.
+const MAX_CHILDREN: usize = 5000;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -34,6 +36,8 @@ impl FilesystemAdapter {
 impl Adapter for FilesystemAdapter {
     fn root(&self) -> Result<Node> {
         require_folder(&self.root_path)?;
+        // A folder can exist and still refuse to be listed.
+        fs::read_dir(&self.root_path).map_err(|e| describe_io_error(&e, &self.root_path))?;
         path_to_node(&self.root_path, None)
     }
 
@@ -48,30 +52,23 @@ impl Adapter for FilesystemAdapter {
             );
         }
 
-        let mut nodes: Vec<Node> = visible_entries(path)
+        let mut entries: Vec<DirEntry> = visible_entries(path)
             .map_err(|e| describe_io_error(&e, path))?
+            .collect();
+        entries.sort_by_cached_key(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (!opens_as_folder(entry), name.to_lowercase(), name)
+        });
+
+        let total = entries.len();
+        let nodes = entries
+            .iter()
+            .take(MAX_CHILDREN)
             // An entry can disappear between listing and reading it.
             .filter_map(|entry| path_to_node(&entry.path(), Some(parent_id.clone())).ok())
             .collect();
 
-        nodes.sort_by_cached_key(|node| {
-            (
-                node.node_type != NodeType::Folder,
-                node.label.to_lowercase(),
-                node.label.clone(),
-            )
-        });
-
-        let edges = nodes
-            .iter()
-            .map(|node| Edge {
-                source: parent_id.clone(),
-                target: node.id.clone(),
-                edge_type: EdgeType::Contains,
-            })
-            .collect();
-
-        Ok(AdapterResult { nodes, edges })
+        Ok(AdapterResult { nodes, total })
     }
 
     fn get_node(&self, id: &str) -> Result<Node> {
@@ -143,6 +140,15 @@ fn visible_entries(path: &Path) -> io::Result<impl Iterator<Item = DirEntry>> {
     Ok(fs::read_dir(path)?.flatten().filter(|e| !is_hidden(e)))
 }
 
+/// Whether an entry sorts with the folders. Links count as what they point to.
+fn opens_as_folder(entry: &DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(t) if t.is_symlink() => entry.path().is_dir() && !is_looping_link(&entry.path()),
+        Ok(t) => t.is_dir(),
+        Err(_) => false,
+    }
+}
+
 fn is_hidden(entry: &DirEntry) -> bool {
     entry.file_name().to_string_lossy().starts_with('.')
         || entry.metadata().is_ok_and(|m| has_hidden_attribute(&m))
@@ -202,7 +208,9 @@ fn path_to_node(path: &Path, parent_id: Option<String>) -> Result<Node> {
     });
     if is_folder {
         // Null when the folder cannot be read.
-        node_metadata["child_count"] = json!(visible_entries(path).ok().map(Iterator::count));
+        node_metadata["child_count"] = json!(visible_entries(path)
+            .ok()
+            .map(|entries| entries.take(MAX_CHILDREN).count()));
     }
 
     let id = path.to_string_lossy().into_owned();
@@ -336,8 +344,8 @@ mod tests {
         let level_one = adapter.list_children(&root).unwrap();
         let sub = &level_one.nodes[0];
         assert_eq!(sub.parent_id.as_deref(), Some(root.as_str()));
-        assert_eq!(level_one.edges[0].source, root);
-        assert_eq!(level_one.edges[0].target, sub.id);
+        assert_eq!(level_one.total, 1);
+        assert_eq!(sub.parent_id.as_deref(), Some(root.as_str()));
 
         let level_two = adapter.list_children(&sub.id).unwrap();
         let file = &level_two.nodes[0];
@@ -371,8 +379,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let (adapter, root) = adapter(&dir);
         let result = adapter.list_children(&root).unwrap();
-        assert!(result.nodes.is_empty() && result.edges.is_empty());
+        assert!(result.nodes.is_empty() && result.total == 0);
         assert_eq!(adapter.root().unwrap().metadata["child_count"], 0);
+    }
+
+    #[test]
+    fn huge_folders_are_cut_short_but_counted() {
+        let dir = tempdir().unwrap();
+        for i in 0..MAX_CHILDREN + 5 {
+            fs::File::create(dir.path().join(format!("{i:05}.txt"))).unwrap();
+        }
+        fs::create_dir(dir.path().join("zz-folder")).unwrap();
+        let (adapter, root) = adapter(&dir);
+        let result = adapter.list_children(&root).unwrap();
+        assert_eq!(result.nodes.len(), MAX_CHILDREN);
+        assert_eq!(result.total, MAX_CHILDREN + 6);
+        assert_eq!(result.nodes[0].label, "zz-folder");
     }
 
     #[test]

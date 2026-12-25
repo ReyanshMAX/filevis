@@ -1,93 +1,72 @@
 # Atlas
 
-Spatial 3D visualizer for files, projects, and tasks. The camera sits at the center of a spherical layout; data nodes surround it. Selecting a node explodes it into its children with a fly-through transition. Hand tracking via webcam is the primary input; mouse and keyboard work as full-parity fallback.
+Atlas shows your files as a 3D scene you can move through. The folder you are in sits at the centre, with everything inside it arranged on a sphere around it. Open a folder and it flies to the centre and bursts into its contents.
 
-Aesthetic target: the Iron Man 2 holographic workspace. Cyan/blue glowing geometry in dark space, particle-laden transitions, bloom and depth fog.
+It is modelled on the hologram workspace in Iron Man 2.
 
----
-
-## Tech stack
-
-**Frontend:** Tauri 2 · Vite · React 18 · TypeScript · three.js · @react-three/fiber · @react-three/drei · @react-three/postprocessing · d3-force-3d · zustand · @mediapipe/tasks-vision · @tweenjs/tween.js · Web Audio API
-
-**Backend:** Rust · Tauri · walkdir · git2 · serde · tokio · async-trait · anyhow
-
----
-
-## Prerequisites
-
-- Node.js ≥ 20
-- Rust stable ≥ 1.76 (install via [rustup](https://rustup.rs))
-- Windows: MSVC build tools + WebView2 (built into Windows 11)
-- macOS: Xcode Command Line Tools
-- Linux: `webkit2gtk-4.1`, `libssl-dev`, `patchelf`
-
----
-
-## Run (dev)
-
-```bash
-npm install
-npm run tauri dev      # full dev — Rust + frontend, hot reload on both
-# or:
-npm run dev            # frontend only (Tauri IPC unavailable, useful for UI work)
-```
-
-First run compiles Rust deps (~3-5 min). Subsequent runs are fast (<5s Rust, instant Vite HMR).
-
----
-
-## Build (production)
-
-```bash
-npm run tauri build
-```
-
-Outputs:
-- **Windows:** `src-tauri/target/release/bundle/nsis/Atlas_*.exe` + `.msi`
-- **macOS:** `src-tauri/target/release/bundle/macos/Atlas.app` + `.dmg`
-- **Linux:** `.AppImage` + `.deb`
-
----
+**Demo:** link to come. The demo runs in a browser on a bundled sample project. The desktop app opens your own folders.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| Left-drag | Rotate world |
-| Scroll | Zoom in/out |
-| Click node | Drill into it (explode) |
-| Right-click / Backspace | Go back (collapse) |
-| Open palm + move | Rotate (hand tracking) |
-| Two-hand pinch + scale | Zoom (hand tracking) |
-| Pinch on node | Select (hand tracking) |
-| Palm push toward screen | Back (hand tracking) |
-| Index point at node | Hover (hand tracking) |
-| M | Toggle mute |
-| ~ (tilde) | Toggle hand-tracking debug HUD |
+| Drag, or arrow keys | Turn the scene. It keeps some momentum when you let go |
+| Scroll, or `+` and `-` | Zoom |
+| Click a folder | Open it |
+| Click a file | Show its details and a preview |
+| Click the centre, right-click, or `Backspace` | Go up a level |
+| `/` or `Ctrl+K` | Find a file or folder anywhere in the opened tree |
+| `Esc` | Close the file panel |
+| `R` | Reset the view |
+| `M` | Sound on or off. It starts off |
 
----
+Size shows how big a file is, or how many items a folder holds. Brightness shows how recently it changed.
 
-## Adapters
+## Run it
 
-Switch adapters via the dropdown at the top of the window:
-
-- **Filesystem** — browse any directory tree. Defaults to `C:\Users\<you>\Desktop\Projects`.
-- **Git** — walk commit history of the current repo. Root = HEAD, children = parent commits.
-
-Future adapters (AST, Supabase tasks) plug in by implementing the `Adapter` trait in `src-tauri/src/adapters/`.
-
----
-
-## Dev commands
+You need Node.js 20 or later. The desktop app also needs stable Rust and, on Windows, the MSVC build tools.
 
 ```bash
-npm run dev          # Vite frontend only
-npm run typecheck    # tsc --noEmit
-npm run lint         # eslint
-npm run fmt          # prettier
-
-cd src-tauri
-cargo check          # fast type check
-cargo clippy         # lints
+npm install
+npm run dev            # browser, with the sample project, at http://localhost:1420
+npm run tauri dev      # desktop app, with your files
+npm run tauri build    # Windows installer, in src-tauri/target/release/bundle/nsis
 ```
+
+The desktop app opens the last folder you used, or your home folder the first time. It can also open a git repository and step back through its commits.
+
+## How it works
+
+- **Rust adapters** (`src-tauri/src/adapters`) list folders, read previews and walk git history. The frontend talks to them through one `Adapter` interface (`src/adapters/adapter.ts`), and in a browser a bundled sample project implements the same interface.
+- **Layout** (`src/layout`) is a d3-force-3d simulation that pulls nodes onto a sphere.
+- **Transitions** (`src/animation/transitions.ts`) run each level change and always end on a timer, so a slow or empty folder cannot lock the scene.
+- **Input** goes through a command bus, so every input device drives the same actions.
+
+To rebuild the sample project after editing it: `node scripts/build-sample-tree.mjs <folder>`.
+
+## Status
+
+Works, and was tested on Windows 11:
+
+- The full journey in a browser and in the desktop app: load, turn, zoom, open two levels, go back, preview, search, empty folder
+- 60 fps with 201 nodes on Intel integrated graphics
+
+Limits:
+
+- A folder shows at most 200 items. Search still finds the rest.
+- Search indexes the first 5,000 items under the folder you opened.
+- Git history follows parent commits, so most levels hold one or two nodes.
+- macOS and Linux are untested.
+
+Not done yet: hand tracking. The code from May is in `src/input`, but it has never been tested end to end, so release builds hide it.
+
+## Changelog, 21 to 27 December 2026
+
+Atlas was started on 28 May 2026 and stopped on 1 June with no nodes visible on screen. This week:
+
+- Fixed the two bugs that hid everything. The layout simulation ran in 2D and produced invalid positions, and the animations were set up in a way that never ran.
+- Rebuilt loading, level transitions, camera, labels and edges.
+- Added search, file previews, path links, and size and recency encoding.
+- Added the browser demo and its sample project.
+- Rewrote the Rust backend's error handling and added 19 tests.
+- Removed voice navigation, which depended on a third-party API key.

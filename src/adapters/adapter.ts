@@ -10,8 +10,8 @@ export type NodePreview =
  * Data source for the scene. Mirrors the Rust `Adapter` trait.
  *
  * Contract:
- * - `listChildren` returns only the children, never the parent. Edges are derived
- *   by the engine from the level root, so adapters do not need to return them.
+ * - `listChildren` returns only the children, never the parent. The engine draws an edge
+ *   from the open node to each. Huge folders may be cut short; `total` is the real count.
  * - `metadata.size` is bytes, `metadata.modified` is unix seconds,
  *   `metadata.child_count` is set on folders.
  * - Methods reject with a human-readable message; the UI shows it as is.

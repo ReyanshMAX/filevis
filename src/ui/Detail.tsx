@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adapter } from '../adapters';
 import type { NodePreview } from '../adapters/adapter';
+import { isTyping } from '../input/is-typing';
 import { useAtlasStore } from '../state/store';
 import { metaNumber } from '../state/types';
 import type { Node } from '../state/types';
@@ -12,7 +13,9 @@ export function Detail() {
   const node = useAtlasStore((s) => s.detailNode);
   const root = useAtlasStore((s) => s.currentRoot);
   if (!node) return null;
-  return <Panel key={node.id} node={node} folder={node.id === root?.id ? null : (root?.label ?? null)} />;
+  return (
+    <Panel key={node.id} node={node} folder={node.id === root?.id ? null : (root?.label ?? null)} />
+  );
 }
 
 function Panel({ node, folder }: { node: Node; folder: string | null }) {
@@ -27,7 +30,7 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
         setLoaded({
           id: node.id,
           preview: { kind: 'none', reason: err instanceof Error ? err.message : String(err) },
-        }),
+        })
     );
     return () => {
       live = false;
@@ -42,7 +45,7 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape' && !isTyping(e)) close();
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -67,7 +70,9 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
       </p>
       <div className="preview">
         {!preview && <p>Loading preview…</p>}
-        {preview?.kind === 'image' && <img src={preview.dataUrl} alt={`Preview of ${node.label}`} />}
+        {preview?.kind === 'image' && (
+          <img src={preview.dataUrl} alt={`Preview of ${node.label}`} />
+        )}
         {preview?.kind === 'text' && (
           <pre tabIndex={0}>
             {preview.text}

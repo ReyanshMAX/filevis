@@ -21,7 +21,7 @@ export default function Camera({ worldRef }: CameraProps) {
         else if (cmd.type === 'zoom') zoomBy(cmd.delta);
         else if (cmd.type === 'reset_view') resetView();
       }),
-    [],
+    []
   );
 
   useFrame((_, dt) => {

@@ -5,7 +5,7 @@ use git2::{Commit, ErrorCode, Oid, Repository};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::adapters::Adapter;
-use crate::types::{AdapterResult, Edge, EdgeType, Node, NodePreview, NodeType};
+use crate::types::{AdapterResult, Node, NodePreview, NodeType};
 
 pub struct GitAdapter {
     repo_path: PathBuf,
@@ -100,15 +100,8 @@ impl Adapter for GitAdapter {
             .parents()
             .map(|parent| commit_to_node(&parent, Some(parent_id.to_string())))
             .collect();
-        let edges = nodes
-            .iter()
-            .map(|node| Edge {
-                source: parent_id.to_string(),
-                target: node.id.clone(),
-                edge_type: EdgeType::Contains,
-            })
-            .collect();
-        Ok(AdapterResult { nodes, edges })
+        let total = nodes.len();
+        Ok(AdapterResult { nodes, total })
     }
 
     fn get_node(&self, id: &str) -> Result<Node> {

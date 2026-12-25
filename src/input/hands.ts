@@ -1,12 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 // SPEC-DEFER: mediapipe types — @mediapipe/tasks-vision typings are incomplete
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 import { HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { OneEuroFilter, createFilterBank } from './one-euro-filter';
-import {
-  processGestureFrame,
-  type Landmark,
-} from './gesture-classifier';
+import { processGestureFrame, type Landmark } from './gesture-classifier';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -50,9 +46,7 @@ export function useHandTracking(): HandTrackingControls {
   const stoppedRef = useRef(false);
 
   // Filter bank — rebuilt when minCutoff/beta changes
-  const filtersRef = useRef<OneEuroFilter[][][]>(
-    createFilterBank(minCutoff, beta),
-  );
+  const filtersRef = useRef<OneEuroFilter[][][]>(createFilterBank(minCutoff, beta));
 
   // FPS tracking
   const fpsFramesRef = useRef(0);
@@ -86,7 +80,6 @@ export function useHandTracking(): HandTrackingControls {
   }, [isActive]);
 
   // Detection loop — defined outside startTracking so it can be referenced by visibilitychange
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const detectionLoop = useCallback(
     function loop() {
       if (stoppedRef.current) return;
@@ -99,9 +92,7 @@ export function useHandTracking(): HandTrackingControls {
       }
 
       const now = performance.now();
-      const dt = lastFrameTimeRef.current > 0
-        ? now - lastFrameTimeRef.current
-        : 16;
+      const dt = lastFrameTimeRef.current > 0 ? now - lastFrameTimeRef.current : 16;
       lastFrameTimeRef.current = now;
 
       // Run detection
@@ -153,7 +144,7 @@ export function useHandTracking(): HandTrackingControls {
       rafRef.current = requestAnimationFrame(loop);
     },
     // No deps — reads from refs; stable across renders
-    [],
+    []
   );
 
   const startTracking = useCallback(async () => {
@@ -196,7 +187,7 @@ export function useHandTracking(): HandTrackingControls {
     // Init MediaPipe HandLandmarker
     try {
       const vision = await FilesetResolver.forVisionTasks(
-        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm',
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
       );
       const landmarker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {

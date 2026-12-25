@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { commandBus } from './command-bus';
 import { dragState } from './drag-state';
 import { isTyping } from './is-typing';
+import { labelAt } from '../scene/Labels';
+import { useAtlasStore } from '../state/store';
 
 const DRAG_THRESHOLD_PX = 6;
 const KEY_ROTATE_PX = 60;
@@ -23,6 +25,7 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
     let startY = 0;
     let lastX = 0;
     let lastY = 0;
+    let hoveredLabel: string | null = null;
 
     function onPointerDown(e: PointerEvent) {
       if (e.button !== 0) return;
@@ -33,7 +36,12 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
     }
 
     function onPointerMove(e: PointerEvent) {
-      if (!held) return;
+      if (!held) {
+        const id = e.target instanceof HTMLCanvasElement ? labelAt(e.clientX, e.clientY) : null;
+        if (id !== hoveredLabel) commandBus.emit({ type: 'hover', nodeId: id });
+        hoveredLabel = id;
+        return;
+      }
       if (!dragState.isDragging) {
         if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
         dragState.isDragging = true;
@@ -67,6 +75,9 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
 
     function onKeyDown(e: KeyboardEvent) {
       if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Arrow keys scroll a focused preview.
+      if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('.detail'))
+        return;
       switch (e.key) {
         case 'Backspace':
           commandBus.emit({ type: 'back' });
@@ -100,6 +111,10 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
       e.preventDefault();
     }
 
+    const unsubscribe = useAtlasStore.subscribe((s) => {
+      el.style.cursor = s.hoveredId ? 'pointer' : '';
+    });
+
     el.addEventListener('pointerdown', onPointerDown);
     // Move and up are on window so a drag survives leaving the canvas.
     window.addEventListener('pointermove', onPointerMove);
@@ -111,6 +126,7 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      unsubscribe();
       el.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

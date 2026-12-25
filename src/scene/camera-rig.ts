@@ -31,6 +31,8 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const _dq = new THREE.Quaternion();
 const _q = new THREE.Quaternion();
 let lastMoveAt = 0;
+/** The first move after a grab has no earlier sample to measure speed from. */
+let freshGrab = false;
 
 function spin(ax: number, ay: number): void {
   _dq.setFromAxisAngle(AXIS_Y, ay).multiply(_q.setFromAxisAngle(AXIS_X, ax));
@@ -42,7 +44,7 @@ export function grab(): void {
   cameraRig.held = true;
   cameraRig.velocity.x = 0;
   cameraRig.velocity.y = 0;
-  lastMoveAt = performance.now();
+  freshGrab = true;
   tweenManager.cancel('camera');
 }
 
@@ -64,6 +66,10 @@ export function rotateBy(dx: number, dy: number): void {
   const now = performance.now();
   const dt = Math.max((now - lastMoveAt) / 1000, 1 / 240);
   lastMoveAt = now;
+  if (freshGrab) {
+    freshGrab = false;
+    return;
+  }
   const clamp = (v: number) => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, v));
   cameraRig.velocity.x = clamp(cameraRig.velocity.x * 0.6 + (ax / dt) * 0.4);
   cameraRig.velocity.y = clamp(cameraRig.velocity.y * 0.6 + (ay / dt) * 0.4);
@@ -73,7 +79,7 @@ export function zoomBy(delta: number): void {
   if (!Number.isFinite(delta)) return;
   cameraRig.targetDistance = Math.max(
     MIN_DISTANCE,
-    Math.min(MAX_DISTANCE, cameraRig.targetDistance - delta),
+    Math.min(MAX_DISTANCE, cameraRig.targetDistance - delta)
   );
 }
 

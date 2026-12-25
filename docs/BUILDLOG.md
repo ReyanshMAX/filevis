@@ -139,3 +139,45 @@ The plan describes `e41d86d`; three later commits are on main.
 ### Not tested
 Hand tracking, camera permission in WebView2, audio, `tauri build`, git adapter, the cause of the
 low frame rate.
+
+---
+
+## Revival Phases 1 to 3 — Core, search, preview (2026-12-25)
+
+### Second root cause
+tween.js 25 only advances tweens that belong to a `Group`; `TWEEN.update()` ignores the rest. No Atlas
+animation had ever run. Exploded children were set to alpha 0 and never faded in, so they would have
+stayed invisible even with valid positions. `TweenManager` now owns its groups.
+
+### Decisions
+- **Open node at the centre.** This settles the edge problem: edges run from the centre to each child
+  and are derived by the engine, so adapters no longer return any that matter.
+- **Replaced rather than patched:** `explode.ts` and `collapse.ts` became `transitions.ts`. Both relied on
+  tweens that never ran and on simulation energy to leave `settling`. Phases now end on timers and carry
+  an epoch, so a new load cancels a running transition.
+- **Camera orientation left zustand** for `camera-rig.ts`, shared by mouse, transitions and (later) hands.
+- **Layout:** total charge is constant instead of per node, and speed is capped. RENDERING.md's constants
+  (-30 per node, constraint 0.3) are superseded.
+- **One shader patch** in `Nodes.tsx`, although shader work was cut. Emissive was shared, so hover and
+  selection were close to invisible, and hand input depends on that feedback.
+- **Bloom multisampling 8 to 0**, chromatic aberration removed.
+- **Search index** walks the tree in the background, up to 5,000 nodes. The plan allowed level-only search.
+- **Voice navigation removed**, with groq-sdk. Search replaces it.
+- **Sound starts off.** Audio has still not been listened to.
+- `SPEC-DEFER`: hand controls show in dev builds only, until verified.
+
+### Measured
+| | |
+|---|---|
+| Layout, 1 to 201 nodes | settles at radius 5.00 to 5.04 in 1.5 s, no invalid positions |
+| Frame rate, desktop app, 1925x1170 | 61 fps with 13 and with 201 nodes (Phase 0: 35 to 45 with none) |
+| `scripts/journey.js`, browser | 19 of 19 |
+| `scripts/journey.js`, desktop dev app on a real folder | 19 of 19, no console errors |
+| Desktop only | home folder on first launch (40 nodes), bad path reported and scene kept, git history opens |
+| Rust | 19 tests pass, clippy clean |
+| Lint | 0 errors (Phase 0: 87) |
+
+### Key purge
+`.env` was removed from every commit on all branches and `main` was force-pushed. A fresh clone contains
+no trace. GitHub may still serve the old commits by SHA to people with repo access, so the key must be
+rotated.

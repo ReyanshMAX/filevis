@@ -40,7 +40,7 @@ function Background() {
       uCenter: { value: new THREE.Color('#050810') },
       uEdge: { value: new THREE.Color('#000204') },
     }),
-    [],
+    []
   );
 
   return (
@@ -66,7 +66,7 @@ function useCommands() {
         else if (cmd.type === 'select') activate(cmd.nodeId);
         else if (cmd.type === 'back') goBack();
       }),
-    [],
+    []
   );
 }
 
@@ -94,7 +94,13 @@ export default function Scene() {
 
   return (
     <>
-      <PerspectiveCamera makeDefault position={[0, 0, DEFAULT_DISTANCE]} fov={62} near={0.1} far={100} />
+      <PerspectiveCamera
+        makeDefault
+        position={[0, 0, DEFAULT_DISTANCE]}
+        fov={62}
+        near={0.1}
+        far={100}
+      />
       <Ticker />
       <CameraSync />
       <Camera worldRef={worldRef} />

@@ -6,7 +6,7 @@ export class OneEuroFilter {
   constructor(
     public minCutoff: number = 1.0,
     public beta: number = 0.007,
-    private dCutoff: number = 1.0,
+    private dCutoff: number = 1.0
   ) {}
 
   filter(x: number, t: number): number {
@@ -41,15 +41,12 @@ export class OneEuroFilter {
 }
 
 /** Create a 2x21x3 bank of OneEuroFilters for two hands × 21 landmarks × xyz. */
-export function createFilterBank(
-  minCutoff: number,
-  beta: number,
-): OneEuroFilter[][][] {
+export function createFilterBank(minCutoff: number, beta: number): OneEuroFilter[][][] {
   return Array.from({ length: 2 }, () =>
     Array.from({ length: 21 }, () => [
       new OneEuroFilter(minCutoff, beta),
       new OneEuroFilter(minCutoff, beta),
       new OneEuroFilter(minCutoff, beta),
-    ]),
+    ])
   );
 }
