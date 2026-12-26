@@ -1,6 +1,8 @@
 /** Development only: handles for the runtime checks in scripts/journey.js. */
 import { adapter } from './adapters';
 import { commandBus } from './input/command-bus';
+import { view } from './input/hands/gestures';
+import { onHands, seen, startCalibration, endCalibration, useHands } from './input/hands/tracker';
 import * as rig from './scene/camera-rig';
 import { glowOf } from './scene/edit-glow';
 import { marker } from './scene/EditMarker';
@@ -15,6 +17,7 @@ Object.assign(window, {
     adapter,
     commandBus,
     glowOf,
+    hands: { onHands, seen, view, useHands, startCalibration, endCalibration },
     marker,
     rig,
     positionsMap,

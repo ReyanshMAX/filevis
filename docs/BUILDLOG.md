@@ -267,3 +267,39 @@ The installer was run on the development laptop. The installed app opened the ho
 ### Known gaps
 - Renaming, moving or recycling a whole folder reports nothing for the files inside.
 - Not tested with a long real agent session, on macOS or Linux, or with a screen reader.
+
+---
+
+## Revival — Hand tracking (2026-12-25)
+
+### Why June's recogniser was replaced, not fixed
+`hands.ts`, `gesture-classifier.ts` and `DebugHUD.tsx` are gone. They had never run. The picture was not
+mirrored, so every movement was backwards. Pinch and pointing were judged by distance in the picture, so they
+changed with how far away the user sat. Filters belonged to a detection's position in a list, so they swapped
+between hands. Detection ran on the drawing thread. The command bus, the camera request, the One Euro filter
+and the MediaPipe model stay.
+
+### Decisions
+- `src/input/hands/`: `worker.ts` detects, `pose.ts` reads one hand, `gestures.ts` turns hands into the same
+  commands the mouse sends, `calibration.ts` fits the pinch to the user, `tracker.ts` runs the camera.
+- Pinch and finger positions come from MediaPipe's coordinates in metres, relative to the palm.
+- The model and its WebAssembly are bundled (19 MB), so nothing is downloaded and the CSP no longer allows
+  jsdelivr or googleapis. BUILDPLAN had put the worker off. Detection takes 30 ms or more, two drawn frames.
+- GPU detection on a 320 px picture. Median per frame on this laptop (Core Ultra 7 155U, integrated graphics):
+  GPU 30 ms at 320 px and 103 ms at 640 px, CPU 106 to 181 ms.
+- The scene draws at pixel ratio 1 while hands are on, because it shares the GPU with detection.
+- Pointing never goes up a level through the centre node: it is too easy to do by accident. A pinch does.
+- The camera starts only when asked, and never at launch.
+
+### Measured
+| | |
+|---|---|
+| `scripts/hands-check.js`, simulated hands with jitter | 26 of 26; cursor wobble about 1 px; 60 fps |
+| Photo of two hands as the camera picture | both found, skeleton in the right place |
+| Detections per second with hands in view, Chrome | 9 to 23, depending on what else uses the GPU; scene 55 to 60 fps |
+| Production build under the desktop CSP | starts, finds both hands, no outside hosts, no errors |
+| `journey.js` / `live-check.js` / `demo-check.js` | 24 of 24 / 27 of 27 / 9 of 9 |
+
+### Known gaps
+- Nobody has used it at a camera yet. Real hands, light, and the camera prompt in WebView2 are untested.
+- With a second Atlas open on the same GPU, detections fall below 10 per second.

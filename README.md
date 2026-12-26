@@ -18,11 +18,26 @@ It is modelled on the hologram workspace in Iron Man 2.
 | `/` or `Ctrl+K` | Find a file or folder anywhere in the opened tree |
 | `Esc` | Close the file panel |
 | `R` | Reset the view |
+| `H` | Hand tracking on or off. It starts off, and so does the camera |
 | `M` | Sound on or off. It starts off |
 | `O` | Desktop: open the selected or hovered item in its default app, or a folder in File Explorer |
 | `E` | Desktop: show it in File Explorer |
 
 Size shows how big a file is, or how many items a folder holds. Brightness shows how recently it changed.
+
+## Hands
+
+Turn on **Hands** and Atlas follows your hands through the webcam. The first time, it asks for an open hand and a pinch, to fit the gestures to you.
+
+| Gesture | Action |
+|---|---|
+| Pinch and drag | Turn the scene. It keeps some momentum when you let go |
+| Quick pinch on an item | Open or show it |
+| Point at an item and hold still | Open or show it, once it has charged up |
+| Pinch with both hands, then spread | Open the folder between them |
+| Pinch with both hands, then bring them together | Close the file panel, or go up a level |
+
+A small view shows what the camera sees and what was recognised. Everything runs on your computer: the model ships with Atlas, and no picture leaves it.
 
 ## Live edits
 
@@ -70,7 +85,7 @@ Limits:
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
-Not done yet: hand tracking. The code from May is in `src/input`, but it has never been tested end to end, so release builds hide it.
+Hand gestures were tested with simulated hands, and hand detection with a photo. They have not been tested with a person at the camera yet.
 
 ## Changelog, 21 to 27 December 2026
 
@@ -80,6 +95,7 @@ Atlas was started on 28 May 2026 and stopped on 1 June with no nodes visible on 
 - Rebuilt loading, level transitions, camera, labels and edges.
 - Added search, file previews, path links, and size and recency encoding.
 - Added the browser demo and its sample project.
+- Added hand control: a new gesture recogniser, calibration, and on-screen feedback. Detection runs off the main thread with a bundled model.
 - Added live edits: a file watcher, the marker, Follow, and the replay in the demo.
 - Added opening files and folders in their default app or File Explorer.
 - Rewrote the Rust backend's error handling and added 42 tests.

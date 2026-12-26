@@ -471,3 +471,102 @@ footer div {
   gap: 0.5rem;
   align-items: center;
 }
+
+.cursors {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cursors circle,
+.cursors line {
+  fill: none;
+  stroke: var(--light);
+  stroke-width: 1.5;
+}
+
+.cursors .ring {
+  transition: r 90ms;
+}
+
+.cursors .dot {
+  fill: var(--light);
+  stroke: none;
+}
+
+.cursors .fill {
+  stroke: var(--amber);
+  stroke-width: 3;
+}
+
+.cursors .pinching .ring {
+  r: 8px;
+  stroke: var(--amber);
+  stroke-width: 3;
+}
+
+.cursors line {
+  stroke: var(--amber);
+  opacity: 0.6;
+}
+
+.hands {
+  position: absolute;
+  bottom: 4.5rem;
+  left: 1.5rem;
+  display: flex;
+  gap: 1rem;
+  padding: 0.75rem;
+  background: var(--glass);
+  border: 1px solid var(--edge);
+}
+
+.hands canvas {
+  flex: none;
+  align-self: start;
+  background: var(--void);
+}
+
+.hands > div {
+  width: 14.5rem;
+}
+
+.hands h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.hands p,
+.hands li {
+  font-size: 0.9rem;
+  line-height: 1.3;
+  color: var(--dim);
+}
+
+.hands ul {
+  margin: 0.3rem 0 0.4rem;
+}
+
+.hands progress {
+  width: 100%;
+  height: 0.4rem;
+  accent-color: var(--amber);
+}
+
+.hands button {
+  padding: 0.1rem 0.5rem;
+  font-size: 0.9rem;
+}
+
+.hands-message {
+  position: absolute;
+  bottom: 4.5rem;
+  left: 1.5rem;
+  max-width: 24rem;
+  padding: 0.5rem 0.9rem;
+  background: var(--glass);
+  border: 1px solid var(--edge);
+}

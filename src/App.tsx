@@ -3,13 +3,11 @@ import { Canvas } from '@react-three/fiber';
 import { tauriAdapter } from './adapters';
 import { audioEngine } from './audio/synth';
 import { wireAudio } from './audio/wire-audio';
-import { handStates } from './input/gesture-classifier';
-import { useHandTracking } from './input/hands';
 import { isTyping } from './input/is-typing';
 import { commandBus } from './input/command-bus';
 import { dragState } from './input/drag-state';
+import { useHands } from './input/hands/tracker';
 import { useMouseInput } from './input/mouse';
-import { DebugHUD } from './scene/DebugHUD';
 import { labelAt } from './scene/Labels';
 import Scene from './scene/Scene';
 import { startActivity } from './state/activity';
@@ -18,13 +16,11 @@ import { loadInitial } from './state/navigation';
 import { useOpenKeys } from './state/open-externally';
 import { Activity, LiveToggles } from './ui/Activity';
 import { Detail } from './ui/Detail';
+import { Hands, HandsToggle } from './ui/Hands';
 import { Path } from './ui/Path';
 import { Search } from './ui/Search';
 import { SourcePicker } from './ui/SourcePicker';
 import { Status } from './ui/Status';
-
-// SPEC-DEFER: hand controls stay out of production builds until the gestures are verified.
-const HANDS_ENABLED = import.meta.env.DEV;
 
 /** Sound is off until asked for: nobody expects a web page to hum. */
 function SoundToggle() {
@@ -50,31 +46,6 @@ function SoundToggle() {
   );
 }
 
-function Hands() {
-  const hands = useHandTracking();
-  const toggle = () => void (hands.isActive ? hands.stopTracking() : hands.startTracking());
-  return (
-    <>
-      {hands.error && <span>{hands.error}</span>}
-      <button aria-pressed={hands.isActive} onClick={toggle}>
-        Hands {hands.isActive ? 'on' : 'off'}
-      </button>
-      <DebugHUD
-        isHandTrackingActive={hands.isActive}
-        leftGesture={handStates[0].gesture}
-        rightGesture={handStates[1].gesture}
-        fps={hands.detectionFps}
-        onToggle={toggle}
-        videoEl={hands.videoEl}
-        minCutoff={hands.minCutoff}
-        beta={hands.beta}
-        onMinCutoffChange={hands.setMinCutoff}
-        onBetaChange={hands.setBeta}
-      />
-    </>
-  );
-}
-
 /** Clicks that hit no shape may still be on a label. */
 function selectLabel(e: MouseEvent) {
   const nodeId = e.type === 'click' && !dragState.isDragging ? labelAt(e.clientX, e.clientY) : null;
@@ -85,6 +56,7 @@ export default function App() {
   const stage = useRef<HTMLDivElement>(null);
   useMouseInput(stage);
   useOpenKeys();
+  const handsOff = useHands((s) => s.status === 'off');
 
   useEffect(() => {
     wireAudio();
@@ -97,7 +69,8 @@ export default function App() {
     <>
       <div ref={stage} className="stage">
         <Canvas
-          dpr={[1, 1.5]}
+          // Finding hands needs the GPU too.
+          dpr={handsOff ? [1, 1.5] : 1}
           gl={{ antialias: false, powerPreference: 'high-performance' }}
           onPointerMissed={selectLabel}
         >
@@ -118,6 +91,7 @@ export default function App() {
 
       <Detail />
       <Status />
+      <Hands />
 
       <footer>
         <p>
@@ -125,7 +99,7 @@ export default function App() {
           {!tauriAdapter && ' This is a sample project; the desktop app opens your own folders.'}
         </p>
         <div>
-          {HANDS_ENABLED && <Hands />}
+          <HandsToggle />
           <LiveToggles />
           <SoundToggle />
         </div>

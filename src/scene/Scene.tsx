@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import { PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { tweenManager } from '../animation/tween-manager';
 import { commandBus } from '../input/command-bus';
-import { setCamera } from '../input/gesture-classifier';
 import { stepLayout } from '../layout/layout-runner';
 import { activate, goBack } from '../state/navigation';
 import { useAtlasStore } from '../state/store';
@@ -14,6 +13,7 @@ import Edges from './Edges';
 import { EditMarker } from './EditMarker';
 import { Labels } from './Labels';
 import Nodes from './Nodes';
+import { FOV } from './pick';
 import { PostFX } from './PostFX';
 
 const VERT = /* glsl */ `
@@ -71,15 +71,6 @@ function useCommands() {
   );
 }
 
-/** Lets the gesture classifier raycast without touching React state. */
-function CameraSync() {
-  const { camera } = useThree();
-  useEffect(() => {
-    setCamera(camera);
-  }, [camera]);
-  return null;
-}
-
 /** Advances layout, then tweens, before anything reads node positions this frame. */
 function Ticker() {
   useFrame((_, dt) => {
@@ -98,12 +89,11 @@ export default function Scene() {
       <PerspectiveCamera
         makeDefault
         position={[0, 0, DEFAULT_DISTANCE]}
-        fov={62}
+        fov={FOV}
         near={0.1}
         far={100}
       />
       <Ticker />
-      <CameraSync />
       <Camera worldRef={worldRef} />
 
       <ambientLight intensity={0.35} />

@@ -34,7 +34,7 @@ async (mcpPage) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('/'); await page.keyboard.type('tracker.cpp'); await page.keyboard.press('Enter'); await wait(1800);
   check('search reaches a nested file', (await page.locator('.detail h2').innerText()) === 'tracker.cpp' && (await title()) === 'src', await title());
-  check('hand controls are hidden', (await page.getByRole('button', { name: /hands/i }).count()) === 0);
+  check('hands wait to be asked', (await page.getByRole('button', { name: 'Hands off' }).count()) === 1 && (await page.locator('.hands').count()) === 0);
   await page.getByRole('button', { name: /sound/i }).click(); await wait(300); check('sound turns on without errors', (await page.getByRole('button', { name: 'Sound on' }).count()) === 1);
   await page.getByRole('button', { name: 'Replay sample edits' }).click(); await wait(9000);
   check('replay moves through the project', (await page.locator('.activity').innerText()).startsWith('Replay of sample edits') && (await page.locator('.activity li').count()) >= 3, await title());
