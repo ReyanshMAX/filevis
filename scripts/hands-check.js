@@ -15,6 +15,7 @@ async (page) => {
 
   await page.evaluate(() => localStorage.removeItem('atlas:hand-calibration'));
   await page.reload();
+  const prepare = async (page) => {
   await page.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await page.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 480;
@@ -59,6 +60,8 @@ async (page) => {
     };
     window.__front = async (label) => { rig.flyToNode(store.getState().currentNodes.find((n) => n.label === label).id, 200); await new Promise((r) => setTimeout(r, 400)); };
   });
+  };
+  await prepare(page);
   const st = () => page.evaluate(() => { const { store, rig, hands } = window.__atlas; const s = store.getState(); return { root: s.currentRoot.label, detail: s.detailNode?.label ?? null, hovered: s.hoveredId, phase: s.phase, label: hands.view.label, count: hands.view.hands.length, dist: rig.cameraRig.targetDistance, speed: Math.hypot(rig.cameraRig.velocity.x, rig.cameraRig.velocity.y), held: rig.cameraRig.held, status: hands.useHands.getState(), cursor: hands.view.hands.map((h) => [h.x, h.y]) }; });
 
   await page.getByRole('button', { name: 'Hands off' }).click();
@@ -137,6 +140,32 @@ async (page) => {
   await page.keyboard.press('h'); await wait(300); s = await st(); check('H turns hands and the camera off', s.status.status === 'off' && (await page.evaluate(() => window.__stream.getTracks().every((t) => t.readyState === 'ended'))) && (await page.locator('.hands').count()) === 0, s.status);
   await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotAllowedError'); }; }); await page.keyboard.press('h'); await wait(300);
   check('a refused camera is explained', /may not use the camera/.test(await page.locator('.hands-message').innerText()));
+  // The desktop app, with a pretend backend: a browser has no apps to open files in.
+  const desk = await page.context().newPage(); desk.on('pageerror', (e) => errors.push(e.message)); desk.on('console', (m) => m.type() === 'error' && !/^(INFO|I\d|W\d)/.test(m.text()) && errors.push(m.text().slice(0, 200)));
+  await desk.setViewportSize(page.viewportSize()); await desk.addInitScript(() => {
+    window.isTauri = true; window.__opened = []; let n = 1;
+    const node = (id, node_type, metadata) => ({ id, parent_id: id === 'C:\\p' ? null : 'C:\\p', node_type, label: id.split('\\').pop(), metadata });
+    const nodes = ['a.ts', 'b.ts', 'c.md', 'd.md', 'e.json', 'f.css', 'g.txt', 'h.ts'].map((f) => node(`C:\\p\\${f}`, 'file', { size: 900, modified: 1790000000 })).concat(node('C:\\p\\lib', 'folder', { child_count: 2, modified: 1790000000 }));
+    const invoke = async (cmd, a) => { if (cmd === 'adapter_root') return node('C:\\p', 'folder', {}); if (cmd === 'adapter_list_children') return a.parentId === 'C:\\p' ? { nodes, total: nodes.length } : { nodes: [], total: 0 }; if (cmd === 'adapter_preview') return { kind: 'text', text: 'line\n'.repeat(60), truncated: false }; if (cmd === 'open_in_app') window.__opened.push(a.id); return cmd === 'watch_start' ? 1 : undefined; };
+    window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => n++, unregisterCallback: () => {} };
+  });
+  await desk.goto(page.url()); await prepare(desk); await desk.keyboard.press('h'); await desk.waitForFunction(() => window.__atlas.hands.useHands.getState().status === 'on', null, { timeout: 25000 });
+  const grab = (spot, { hold = 200, gap = 0, times = 1 } = {}) => desk.evaluate(async ({ spot, hold, gap, times }) => {
+    if (typeof spot === 'string') await __front(spot); const box = document.querySelector('.detail')?.getBoundingClientRect();
+    const p = typeof spot === 'string' ? __px(spot) : { x: box.left + box.width * spot[0], y: box.top + box.height * spot[1] };
+    await __play(350, () => [p]); const aim = __atlas.hands.view.label; let label;
+    for (let i = 0; i < times; i++) { await __play(120, (t) => [{ ...p, curl: t }]); await __play(hold, () => [{ ...p, curl: 1 }]); label = __atlas.hands.view.label; await __play(120, (t) => [{ ...p, curl: 1 - t }]); await __play(gap, () => [p]); }
+    await __play(120, () => [p]); return { aim, label, lit: !!document.querySelector('.actions .aimed') };
+  }, { spot, hold, gap, times });
+  const opened = () => desk.evaluate(() => window.__opened.splice(0).map((id) => id.split('\\').pop()).join()); const shown = () => desk.evaluate(() => __atlas.store.getState().detailNode?.label ?? null);
+  let g = await grab('a.ts'); check('desktop: closing on a file shows it and opens no app', (await shown()) === 'a.ts' && (await opened()) === '' && g.label === 'Let go to show a.ts', g);
+  g = await grab('a.ts'); check('closing on it again opens it in its app', (await opened()) === 'a.ts' && g.label === 'Let go to open a.ts in its app', g); check('and Atlas says so', /Opening a\.ts in its app/.test(await desk.locator('.status').innerText()), await desk.locator('.status').innerText());
+  await grab('a.ts'); check('a third time right after does not open it twice', (await opened()) === ''); await desk.waitForTimeout(2600);
+  g = await grab([0.5, 0.6]); await desk.screenshot({ path: '.playwright-mcp/hands-open.png' }); check('closing on the panel opens the file too', (await opened()) === 'a.ts' && g.lit && g.aim === 'Close your hand to open a.ts in its app', g);
+  await grab('b.ts'); check('closing on another file shows that one', (await shown()) === 'b.ts' && (await opened()) === '');
+  await desk.evaluate(async () => { const b = document.querySelector('.detail').getBoundingClientRect(); const p = { x: b.left + 200, y: b.top + 100 }; await __play(300, () => [p]); await __play(200, () => [{ ...p, curl: 1 }]); await __play(300, (t) => [{ x: p.x - 250 * t, y: p.y, curl: 1 }]); await __play(200, () => [{ x: p.x - 250, y: p.y }]); }); check('dragging off the panel opens nothing', (await opened()) === '');
+  await desk.keyboard.press('Escape'); await grab('c.md', { times: 2, gap: 130 }); check('closing twice in a row shows a file, then opens it', (await shown()) === 'c.md' && (await opened()) === 'c.md', await shown());
+  await desk.close();
   check('no console errors', errors.length === 0, errors);
   return out.join('\n');
 }

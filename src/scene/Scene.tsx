@@ -6,6 +6,7 @@ import { tweenManager } from '../animation/tween-manager';
 import { commandBus } from '../input/command-bus';
 import { stepLayout } from '../layout/layout-runner';
 import { activate, goBack } from '../state/navigation';
+import { openById } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
 import Camera from './Camera';
 import { DEFAULT_DISTANCE } from './camera-rig';
@@ -65,6 +66,7 @@ function useCommands() {
       commandBus.subscribe((cmd) => {
         if (cmd.type === 'hover') useAtlasStore.getState().setHovered(cmd.nodeId);
         else if (cmd.type === 'select') activate(cmd.nodeId);
+        else if (cmd.type === 'open') openById(cmd.nodeId);
         else if (cmd.type === 'back') goBack();
       }),
     []

@@ -3,6 +3,7 @@
  *
  * - Close and drag: turn the scene. Letting go keeps the momentum.
  * - Close on a node and open again: select it. Moving away first cancels.
+ * - The same on the file whose details are showing, or on its panel: open it in its app.
  * - Close both hands, then spread: open the folder between them. Bring them together:
  *   go up. On empty space, spreading zooms.
  *
@@ -12,6 +13,7 @@
 import { cameraRig } from '../../scene/camera-rig';
 import { nodeEmissive, nodeScales } from '../../scene/instance-overrides';
 import { pickNode } from '../../scene/pick';
+import { isOpenable } from '../../state/open-externally';
 import { useAtlasStore } from '../../state/store';
 import { isContainer } from '../../state/types';
 import type { Node } from '../../state/types';
@@ -41,6 +43,10 @@ const CLOSING_MS = 500;
 const AIM_SLACK_PX = 55;
 const DRAG_START_PX = 45;
 const TAP_MAX_MS = 1500;
+/** A fist this soon after a file was shown is the same one, badly seen, not a second one. */
+const AGAIN_MS = 180;
+/** Apps take a while to show up. Closing again meanwhile must not open a second one. */
+const REOPEN_MS = 2500;
 /** Closing a hand on a scene that turns faster than this, in rad/s, only stops it. */
 const STILL = 0.25;
 const TURN_GAIN = 1.25;
@@ -55,6 +61,20 @@ interface Aim {
   x: number;
   y: number;
   curl: number;
+}
+
+/** The file whose details are showing, if it can be opened in an app. */
+function shownFile(): Node | null {
+  const { detailNode } = useAtlasStore.getState();
+  return detailNode?.node_type === 'file' && isOpenable(detailNode) ? detailNode : null;
+}
+
+/** The details panel stands for its file, and covers whatever is behind it. */
+function fileOfPanelAt(x: number, y: number): string | null {
+  const file = shownFile();
+  const box = file && document.querySelector('.detail')?.getBoundingClientRect();
+  const inside = box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  return inside ? file.id : null;
 }
 
 export class Hand {
@@ -117,7 +137,10 @@ export class Hand {
   }
 
   takeAim(now: number): void {
-    this.aim = pickNode(this.x, this.y, AIM_SLACK_PX, { keep: this.aim })?.id ?? null;
+    this.aim =
+      fileOfPanelAt(this.x, this.y) ??
+      pickNode(this.x, this.y, AIM_SLACK_PX, { keep: this.aim })?.id ??
+      null;
     this.aims.push({ at: now, id: this.aim, x: this.x, y: this.y, curl: this.pose.curl });
     while (this.aims[0].at < now - CLOSING_MS) this.aims.shift();
   }
@@ -155,6 +178,8 @@ let hovered: string | null = null;
 /** The hand that aims. */
 let lead: Hand | null = null;
 let charged: string | null = null;
+/** A hand that closed before this opens nothing in an app. */
+let openFrom = 0;
 
 /** For the on-screen display. Read once per frame, never kept. */
 export const view = {
@@ -202,8 +227,8 @@ function setHovered(id: string | null): void {
 
 function nodeById(id: string | null): Node | null {
   if (!id) return null;
-  const { currentRoot, currentNodes } = useAtlasStore.getState();
-  return currentRoot?.id === id ? currentRoot : (currentNodes.find((n) => n.id === id) ?? null);
+  const { currentRoot, currentNodes, detailNode } = useAtlasStore.getState();
+  return [currentRoot, detailNode, ...currentNodes].find((n) => n?.id === id) ?? null;
 }
 
 /** Make a node swell and brighten as it is about to open. Transitions carry on from there. */
@@ -226,6 +251,19 @@ function charge(id: string | null, amount: number): void {
 function select(node: Node): void {
   if (!isContainer(node) || node.id === useAtlasStore.getState().currentRoot?.id) charge(null, 0);
   commandBus.emit({ type: 'select', nodeId: node.id });
+}
+
+/** A hand closed on a node at `closedAt` and has opened again. */
+function letGoOn(node: Node, closedAt: number, now: number): void {
+  if (node.id !== shownFile()?.id) {
+    select(node);
+    openFrom = now + AGAIN_MS;
+    return;
+  }
+  charge(null, 0);
+  if (closedAt < openFrom) return;
+  commandBus.emit({ type: 'open', nodeId: node.id });
+  openFrom = now + REOPEN_MS;
 }
 
 function gapBetween([a, b]: [Hand, Hand]): number {
@@ -324,14 +362,14 @@ export function step(now: number, dt: number): void {
     }
 
     case 'press': {
-      const { hand } = mode;
-      const held = now - mode.at;
+      const { hand, at } = mode;
+      const held = now - at;
       const target = held < TAP_MAX_MS ? nodeById(mode.target) : null;
       if (!closed.includes(hand)) {
         commandBus.emit({ type: 'release' });
         mode = { name: 'idle' };
         // A hand that left the picture has not let go of anything.
-        if (target && hands.includes(hand)) select(target);
+        if (target && hands.includes(hand)) letGoOn(target, at, now);
         else charge(null, 0);
       } else if (Math.hypot(hand.x - mode.x, hand.y - mode.y) > DRAG_START_PX) {
         mode = { name: 'turn', hand, x: hand.x, y: hand.y };
@@ -364,22 +402,27 @@ export function step(now: number, dt: number): void {
   report();
 }
 
+/** What closing and opening a hand on a node does. */
+function effectOn(node: Node): string {
+  if (node.id === useAtlasStore.getState().currentRoot?.id) return 'go up';
+  if (node.id === shownFile()?.id) return `open ${node.label} in its app`;
+  return `${isContainer(node) ? 'open' : 'show'} ${node.label}`;
+}
+
 function report(): void {
   view.hands = hands;
   view.spread = mode.name === 'two' ? Math.max(-1, Math.min(1, mode.progress)) : null;
   const node = mode.name === 'two' ? mode.target : nodeById(hovered);
   view.target = node && { node, held: mode.name !== 'idle' };
-  const isCentre = node?.id === useAtlasStore.getState().currentRoot?.id;
   if (mode.name === 'two') {
     if (mode.progress < -0.15) view.label = 'Closing';
     else view.label = node ? `Spread to open ${node.label}` : 'Zooming';
   } else if (mode.name === 'turn') view.label = 'Turning';
   else if (mode.name === 'press') {
-    if (!node) view.label = 'Holding';
-    else view.label = isCentre ? 'Let go to go up' : `Let go to open ${node.label}`;
+    view.label = node ? `Let go to ${effectOn(node)}` : 'Holding';
   } else if (hands.length === 0) view.label = 'No hands';
   else if (!node) view.label = 'Ready';
-  else view.label = isCentre ? 'Close your hand to go up' : `Close your hand on ${node.label}`;
+  else view.label = `Close your hand to ${effectOn(node)}`;
 }
 
 /** Let go of everything, for when tracking stops or calibration takes over. */

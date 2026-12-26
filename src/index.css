@@ -321,6 +321,15 @@ footer div {
   gap: 0.5rem;
 }
 
+.actions .aimed {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.by-hand {
+  color: var(--dim);
+}
+
 .preview {
   flex: 0 1 auto;
   min-height: 0;

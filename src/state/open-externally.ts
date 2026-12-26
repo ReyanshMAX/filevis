@@ -25,7 +25,17 @@ function report(node: Node, err: unknown): void {
 
 /** A file in its default app, or a folder in the file manager. */
 export async function openInApp(node: Node): Promise<void> {
+  // Some apps take seconds to show up.
+  const where = node.node_type === 'folder' ? FILE_MANAGER : 'its app';
+  useAtlasStore.getState().notify(`Opening ${node.label} in ${where}`);
   await tauriAdapter?.openInApp(node.id).catch((err: unknown) => report(node, err));
+}
+
+/** For input that names a node by its id. */
+export function openById(id: string): void {
+  const { detailNode, levelNodes } = useAtlasStore.getState();
+  const node = detailNode?.id === id ? detailNode : levelNodes.find((n) => n.id === id);
+  if (node && isOpenable(node)) void openInApp(node);
 }
 
 /** Selected inside its folder in the file manager. */

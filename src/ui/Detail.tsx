@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adapter } from '../adapters';
 import type { NodePreview } from '../adapters/adapter';
+import { useHands } from '../input/hands/tracker';
 import { isTyping } from '../input/is-typing';
 import { FILE_MANAGER, isOpenable, openInApp, reveal } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
@@ -21,6 +22,8 @@ export function Detail() {
 
 function Panel({ node, folder }: { node: Node; folder: string | null }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const byHand = useHands((s) => s.status === 'on') && node.node_type === 'file';
+  const aimed = useAtlasStore((s) => s.hoveredId === node.id) && byHand;
   const size = metaNumber(node, 'size');
   const modified = metaNumber(node, 'modified') ?? metaNumber(node, 'timestamp');
 
@@ -72,12 +75,21 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
       </p>
       {isOpenable(node) && (
         <p className="actions">
-          <button title="Key: O" onClick={() => void openInApp(node)}>
+          <button
+            title="Key: O"
+            className={aimed ? 'aimed' : undefined}
+            onClick={() => void openInApp(node)}
+          >
             Open
           </button>
           <button title="Key: E" onClick={() => void reveal(node)}>
             Show in {FILE_MANAGER}
           </button>
+        </p>
+      )}
+      {isOpenable(node) && byHand && (
+        <p className="by-hand">
+          Or close your hand here, then open it, to open the file in its app.
         </p>
       )}
       <div className="preview">

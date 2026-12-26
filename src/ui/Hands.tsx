@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { tauriAdapter } from '../adapters';
 import { calibration } from '../input/hands/calibration';
 import { view } from '../input/hands/gestures';
 import {
@@ -203,6 +204,7 @@ function Display() {
           <p ref={facts} />
           <ul>
             <li>Close your hand on an item, then open it, to select</li>
+            {tauriAdapter && <li>Do it again on that file to open it in its app</li>}
             <li>Close your hand and move it to turn</li>
             <li>Close both hands, then spread to open or join to go up</li>
           </ul>

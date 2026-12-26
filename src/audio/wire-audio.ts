@@ -13,6 +13,7 @@ export function wireAudio(): void {
         audioEngine.playHover();
         break;
       case 'select':
+      case 'open':
         audioEngine.playSelect();
         break;
       case 'back':

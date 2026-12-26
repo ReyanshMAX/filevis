@@ -1,5 +1,7 @@
 type Command =
   | { type: 'select'; nodeId: string }
+  /** Open a file outside Atlas, in its own app. */
+  | { type: 'open'; nodeId: string }
   | { type: 'back' }
   | { type: 'hover'; nodeId: string | null }
   | { type: 'grab' }

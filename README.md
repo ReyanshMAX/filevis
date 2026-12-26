@@ -32,7 +32,8 @@ Turn on **Hands** and Atlas follows your hands through the webcam. The first tim
 | Gesture | Action |
 |---|---|
 | Close your hand and move it | Turn the scene. It keeps some momentum when you let go |
-| Close your hand on an item, then open it | Open or show it. A circle marks the item first; moving away cancels |
+| Close your hand on an item, then open it | Open a folder, or show a file. A circle marks the item first; moving away cancels |
+| Do it again on the file, or on its panel | Desktop: open the file in its default app |
 | Close both hands, then spread | Open the folder between them |
 | Close both hands, then bring them together | Close the file panel, or go up a level |
 
@@ -84,7 +85,7 @@ Limits:
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
-Hand gestures were tested with simulated hands, and hand detection with a photo. The first version, based on pinching, was hard to control on a real camera and was replaced. The current one, based on a closed fist, has not been tried by a person yet.
+Hand gestures were tested with simulated hands, and hand detection with a photo. The first version, based on pinching, was hard to control on a real camera and was replaced. The current one, based on a closed fist, works much better for its first user. Opening a file in its app by hand is newer and has only been tested with simulated hands.
 
 ## Changelog, 21 to 27 December 2026
 

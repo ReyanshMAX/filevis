@@ -332,3 +332,27 @@ First use by a person at a real camera: pinches were recognised badly, and selec
 
 ### Known gaps
 - No photo or person making a real fist has been through this version. Only curled fingers in the pointing photo.
+
+## Revival — Open a file in its app by hand (2026-12-26)
+
+The user, after trying fists at a real camera: "much better". Asked for a way to actually open the file.
+
+### Decisions
+- Close on a file: show it, as before. Close on it again, or anywhere on its panel: open it in its default app.
+  Desktop only. New bus command `open`, the same path as the `O` key and the Open button.
+- While a file's panel shows, a hand over it aims at that file, not at whatever is hidden behind the panel.
+- A second close counts from 180 ms after the first let go (a fist misread as open for two detections must not
+  start an app), and not for 2.5 s after opening (apps start slowly).
+- The panel now says "show" for files and "open" for folders. It said "open" for both.
+- "Opening ... in its app" shows for every way of opening.
+
+### Measured
+| | |
+|---|---|
+| `scripts/hands-check.js` | 41 of 42; the new desktop part uses a pretend backend |
+| Failed: 50 fps while turning by hand | 43 fps, with the user's Atlas open on the same GPU. It was 60 without |
+| `journey.js` | 24 of 24. 40 fps at 201 nodes with hands off, 61 before, so the load is not from this change |
+| Desktop checks with a pretend backend (not in the repo) | all pass |
+
+### Known gaps
+- No real app has been opened by a real hand yet. The backend command behind it was checked before.
