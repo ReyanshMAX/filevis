@@ -213,3 +213,17 @@ stopped working if you pressed Escape while a slow folder was opening.
 - Hand tracking has not been tested. Release builds hide it.
 - Audio plays without errors but nobody has listened to it.
 - three.js logs one deprecation warning (`THREE.Clock`), from react-three-fiber.
+
+---
+
+## Revival — Demo deployed (2026-12-25)
+
+Live at https://atlas-files-omega.vercel.app (Vercel project `atlas-files`), built from `main` at `32a32ae`.
+
+- `scripts/demo-check.js` against the live link in a fresh signed-out context: 8 of 8, first labels in 750 ms,
+  no console errors, no outside hosts contacted. The script now points at the live link by default.
+- Live HTML, JS and CSS scanned: no key or personal strings. `/.env` returns 404.
+- Deployed with the Vercel CLI from a clean `git archive` of `main`, so untracked files such as `.env` cannot
+  be uploaded. The project is not connected to GitHub: a push does not redeploy.
+
+Next: hand tracking.

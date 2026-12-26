@@ -3,7 +3,7 @@
  * browser context. Edit URL to point it at a deployment.
  */
 async (mcpPage) => {
-  const URL = 'http://localhost:4173/';
+  const URL = 'https://atlas-files-omega.vercel.app/';
   const context = await mcpPage.context().browser().newContext({ viewport: { width: 1400, height: 860 } });
   const page = await context.newPage();
   const out = [];

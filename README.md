@@ -4,7 +4,7 @@ Atlas shows your files as a 3D scene you can move through. The folder you are in
 
 It is modelled on the hologram workspace in Iron Man 2.
 
-**Demo:** link to come. The demo runs in a browser on a bundled sample project. The desktop app opens your own folders.
+**Demo:** https://atlas-files-omega.vercel.app. It runs in a browser on a bundled sample project. The desktop app opens your own folders.
 
 ## Controls
 
