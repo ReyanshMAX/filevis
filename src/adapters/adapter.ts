@@ -6,6 +6,15 @@ export type NodePreview =
   | { kind: 'image'; dataUrl: string }
   | { kind: 'none'; reason: string };
 
+/** One change to a file under the opened folder. Mirrors `FileEdit` in `src-tauri/src/watch.rs`. */
+export interface FileEdit {
+  /** Same form as the node's id, so it can be compared directly. */
+  id: string;
+  kind: 'created' | 'modified' | 'removed';
+  /** Unix milliseconds. */
+  at: number;
+}
+
 /**
  * Data source for the scene. Mirrors the Rust `Adapter` trait.
  *
@@ -21,4 +30,10 @@ export interface Adapter {
   root(): Promise<Node>;
   listChildren(parentId: string): Promise<AdapterResult>;
   preview(id: string): Promise<NodePreview>;
+  /**
+   * Report file changes anywhere under `rootId` until the returned function is called.
+   * Only one watch is active: starting another ends the previous one. Changes arrive in
+   * small batches, oldest first, at most one per file in each.
+   */
+  watchEdits(rootId: string, onEdits: (edits: FileEdit[]) => void): Promise<() => void>;
 }

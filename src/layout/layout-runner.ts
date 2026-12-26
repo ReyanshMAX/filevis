@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { positionsMap } from '../scene/positions-map';
-import { ALPHA_MIN, createSimulation, sphereDirections } from './spherical-force';
+import { ALPHA_MIN, SPHERE_RADIUS, createSimulation, sphereDirections } from './spherical-force';
 import type { SimNode, Simulation } from './spherical-force';
 
 const TICKS_PER_SECOND = 120;
@@ -32,6 +32,40 @@ export function startLayout(ids: string[], nodeRadius: number): void {
 export function stopLayout(): void {
   sim = null;
   simNodes = [];
+}
+
+export function isLayoutRunning(): boolean {
+  return sim !== null;
+}
+
+/** Evenly spread places a new node may take. Dense enough to hit any gap that matters. */
+const CANDIDATES = sphereDirections(512).map(([x, y, z]) =>
+  new THREE.Vector3(x, y, z).multiplyScalar(SPHERE_RADIUS)
+);
+
+/**
+ * Add nodes to a settled level without moving the ones already there: each goes in the
+ * middle of the widest gap left. Returns the tightest gap that had to be used.
+ */
+export function placeInGaps(positions: Map<string, THREE.Vector3>, ids: string[]): number {
+  if (ids.length === 0) return Infinity;
+  // Distance from each candidate to its nearest node, kept up to date as nodes are added.
+  const room = CANDIDATES.map((c) => {
+    let nearest = Infinity;
+    for (const p of positions.values()) nearest = Math.min(nearest, c.distanceTo(p));
+    return nearest;
+  });
+  let tightest = Infinity;
+  for (const id of ids) {
+    const best = room.reduce((a, r, i) => (r > room[a] ? i : a), 0);
+    tightest = Math.min(tightest, room[best]);
+    const place = CANDIDATES[best].clone();
+    positions.set(id, place);
+    CANDIDATES.forEach((c, i) => {
+      room[i] = Math.min(room[i], c.distanceTo(place));
+    });
+  }
+  return tightest;
 }
 
 /** Advance the layout by real time, within a fixed budget per frame. */

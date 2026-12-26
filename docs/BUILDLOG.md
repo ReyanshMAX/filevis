@@ -227,3 +227,41 @@ Live at https://atlas-files-omega.vercel.app (Vercel project `atlas-files`), bui
   be uploaded. The project is not connected to GitHub: a push does not redeploy.
 
 Next: hand tracking.
+
+---
+
+## Revival — Live edits, open in native apps (2026-12-25)
+
+Built by a backend agent (`src-tauri/`) and a frontend agent (`src/`) against a fixed contract in
+`src/adapters/adapter.ts`, then reviewed and tested together. Both features were asked for by the user and
+moved ahead of hand tracking.
+
+### Decisions
+- The source is a file watcher (`notify`), not agent logs. It catches edits from any tool, including shell
+  commands, but cannot say who made them, so the feature is called "Live edits". SPEC-DEFER: naming the agent
+  from Claude Code's session logs.
+- One watch at a time, on the top folder. Batches are sent 150 ms after the last change, 400 ms at most, up to
+  200 edits. A temp file renamed over its target arrives as one edit.
+- The open level is updated in place. New nodes go into the widest gaps and nothing else moves.
+- The browser demo replays a scripted session, labelled "Replay of sample edits".
+- `Open` refuses program types (`.exe`, `.bat` and similar). `O` is one key, and opening these would run them.
+  `.js` is not on the list: Windows runs it only where no editor has claimed it.
+- Review fix: Follow and the panel now read their way down to folders the search index has not reached.
+  Before, an edit deep below the home folder was skipped.
+
+### Measured
+| | |
+|---|---|
+| Rust | 42 tests pass, clippy clean |
+| Simulated agent, 20 quick edits | 20 reported, in 40 of 40 runs |
+| Tauri app, real files | 7 of 7 edits shown, none from `.git`, `node_modules` or temp files; Follow opened a new nested folder; 61 fps |
+| Tauri app, home folder | Follow reached a file in `Desktop/atlas-live-test/firmware/src` |
+| Open, Show in File Explorer, open folder | Notepad and Explorer opened the right items, also with spaces, `&` and `ü` in the name; `.bat` was refused |
+| `scripts/live-check.js` | 27 of 27, twice; one earlier run stopped at its first click, straight after the dev server's first page load |
+| `scripts/journey.js` | 24 of 24 |
+| `scripts/demo-check.js`, local production build | 9 of 9 |
+| Packaged app | 5 of 5: watches, shows a real edit, follows it, no console errors. Installer 3.1 MB |
+
+### Known gaps
+- Renaming, moving or recycling a whole folder reports nothing for the files inside.
+- Not tested with a long real agent session, on macOS or Linux, or with a screen reader.

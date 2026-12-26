@@ -2,6 +2,7 @@
  * Checks a deployed or built demo through its visible UI only, in a fresh signed-out
  * browser context. Edit URL to point it at a deployment.
  */
+// prettier-ignore
 async (mcpPage) => {
   const URL = 'https://atlas-files-omega.vercel.app/';
   const context = await mcpPage.context().browser().newContext({ viewport: { width: 1400, height: 860 } });
@@ -35,6 +36,8 @@ async (mcpPage) => {
   check('search reaches a nested file', (await page.locator('.detail h2').innerText()) === 'tracker.cpp' && (await title()) === 'src', await title());
   check('hand controls are hidden', (await page.getByRole('button', { name: /hands/i }).count()) === 0);
   await page.getByRole('button', { name: /sound/i }).click(); await wait(300); check('sound turns on without errors', (await page.getByRole('button', { name: 'Sound on' }).count()) === 1);
+  await page.getByRole('button', { name: 'Replay sample edits' }).click(); await wait(9000);
+  check('replay moves through the project', (await page.locator('.activity').innerText()).startsWith('Replay of sample edits') && (await page.locator('.activity li').count()) >= 3, await title());
   await page.screenshot({ path: '.playwright-mcp/demo.png' });
   out.push(`hosts contacted: ${[...hosts].join(', ')}`);
   check('no console errors or failed requests', problems.length === 0, problems);

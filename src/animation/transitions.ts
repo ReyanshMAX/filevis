@@ -15,13 +15,13 @@ import * as THREE from 'three';
 import { adapter } from '../adapters';
 import { audioEngine } from '../audio/synth';
 import { SPHERE_RADIUS } from '../layout/spherical-force';
-import { seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
+import { placeInGaps, seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
 import { cameraRig } from '../scene/camera-rig';
 import { clearInstanceOverrides, nodeEmissive, nodeScales } from '../scene/instance-overrides';
 import { crowdScale } from '../scene/node-visuals';
 import { positionsMap } from '../scene/positions-map';
 import type { Breadcrumb, Level } from '../state/store';
-import { useAtlasStore } from '../state/store';
+import { capNodes, useAtlasStore } from '../state/store';
 import { indexLevel } from '../state/search-index';
 import type { AdapterResult, Node } from '../state/types';
 import { delay, tweenManager } from './tween-manager';
@@ -31,6 +31,7 @@ const SPAWN_MS = 420;
 const STAGGER_TOTAL_MS = 260;
 const PULL_MS = 340;
 const RESTORE_MS = 480;
+const LEAVE_MS = 320;
 /** Say what is happening once a folder has taken this long to list. */
 const SLOW_MS = 700;
 
@@ -87,9 +88,47 @@ export function presentLevel(level: Level, breadcrumbs: Breadcrumb[]): void {
   settle();
 }
 
+/** Room each node needs around it. */
+function nodeRadius(count: number): number {
+  return 0.6 * crowdScale(count);
+}
+
 function settle(): void {
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  startLayout(ids, 0.6 * crowdScale(ids.length));
+  startLayout(ids, nodeRadius(ids.length));
+}
+
+/**
+ * Update the open level in place. Deleted nodes shrink away and new ones grow into gaps;
+ * the view and every other node stay put. Returns false if a transition got in the way,
+ * in which case nothing was changed.
+ */
+export async function refreshLevel(level: Level): Promise<boolean> {
+  const { currentNodes, phase } = useAtlasStore.getState();
+  if (phase !== 'idle') return false;
+  const run = epoch;
+  const shown = capNodes(level);
+  const ids = new Set(shown.map((n) => n.id));
+  const leaving = currentNodes.filter((n) => !ids.has(n.id));
+  if (leaving.length > 0) {
+    for (const n of leaving) scaleNode(n.id, 0, LEAVE_MS, 0, In);
+    await delay(LEAVE_MS);
+    if (run !== epoch) return false;
+  }
+  for (const { id } of leaving) {
+    positionsMap.delete(id);
+    nodeScales.delete(id);
+  }
+  const arriving = [...ids].filter((id) => !positionsMap.has(id));
+  const gap = placeInGaps(positionsMap, arriving);
+  for (const id of arriving) {
+    nodeScales.set(id, 0);
+    scaleNode(id, 1, SPAWN_MS);
+  }
+  useAtlasStore.getState().updateLevel(level);
+  // Far more arrived than there were gaps for, so the level has to make room.
+  if (gap < 1.5 * nodeRadius(shown.length)) settle();
+  return true;
 }
 
 export async function openNode(node: Node): Promise<void> {

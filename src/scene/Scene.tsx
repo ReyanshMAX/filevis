@@ -11,6 +11,7 @@ import { useAtlasStore } from '../state/store';
 import Camera from './Camera';
 import { DEFAULT_DISTANCE } from './camera-rig';
 import Edges from './Edges';
+import { EditMarker } from './EditMarker';
 import { Labels } from './Labels';
 import Nodes from './Nodes';
 import { PostFX } from './PostFX';
@@ -115,6 +116,7 @@ export default function Scene() {
       <group ref={worldRef}>
         <Nodes />
         <Edges />
+        <EditMarker />
       </group>
       <Labels worldRef={worldRef} />
       <PostFX />

@@ -2,8 +2,23 @@
 import { adapter } from './adapters';
 import { commandBus } from './input/command-bus';
 import * as rig from './scene/camera-rig';
+import { glowOf } from './scene/edit-glow';
+import { marker } from './scene/EditMarker';
 import { positionsMap } from './scene/positions-map';
+import * as activity from './state/activity';
 import * as searchIndex from './state/search-index';
 import { useAtlasStore } from './state/store';
 
-Object.assign(window, { __atlas: { adapter, commandBus, rig, positionsMap, searchIndex, store: useAtlasStore } });
+Object.assign(window, {
+  __atlas: {
+    activity,
+    adapter,
+    commandBus,
+    glowOf,
+    marker,
+    rig,
+    positionsMap,
+    searchIndex,
+    store: useAtlasStore,
+  },
+});

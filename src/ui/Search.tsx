@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTyping } from '../input/is-typing';
+import { stopFollowing } from '../state/activity';
 import { activate, focusNode } from '../state/navigation';
 import { indexedNodes, labelOf, useIndexStatus } from '../state/search-index';
 import { useAtlasStore } from '../state/store';
@@ -57,6 +58,7 @@ export function Search() {
   }, []);
 
   async function choose(hit: Hit) {
+    stopFollowing();
     setQuery('');
     setOpen(false);
     input.current?.blur();
@@ -85,6 +87,7 @@ export function Search() {
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onChange={(e) => {
+          stopFollowing();
           setQuery(e.target.value);
           setActive(0);
           setOpen(true);

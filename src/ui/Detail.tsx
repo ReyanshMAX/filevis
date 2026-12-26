@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { adapter } from '../adapters';
 import type { NodePreview } from '../adapters/adapter';
 import { isTyping } from '../input/is-typing';
+import { FILE_MANAGER, isOpenable, openInApp, reveal } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
 import { metaNumber } from '../state/types';
 import type { Node } from '../state/types';
@@ -20,6 +21,8 @@ export function Detail() {
 
 function Panel({ node, folder }: { node: Node; folder: string | null }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const size = metaNumber(node, 'size');
+  const modified = metaNumber(node, 'modified') ?? metaNumber(node, 'timestamp');
 
   useEffect(() => {
     let live = true;
@@ -35,7 +38,8 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
     return () => {
       live = false;
     };
-  }, [node.id]);
+    // size and modified: read the file again after it was edited.
+  }, [node.id, size, modified]);
 
   function close() {
     const s = useAtlasStore.getState();
@@ -51,8 +55,6 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const size = metaNumber(node, 'size');
-  const modified = metaNumber(node, 'modified') ?? metaNumber(node, 'timestamp');
   const preview = loaded?.preview;
 
   return (
@@ -68,6 +70,16 @@ function Panel({ node, folder }: { node: Node; folder: string | null }) {
         {modified !== null && <span>Changed {formatAge(modified)}</span>}
         {folder && <span>In {folder}</span>}
       </p>
+      {isOpenable(node) && (
+        <p className="actions">
+          <button title="Key: O" onClick={() => void openInApp(node)}>
+            Open
+          </button>
+          <button title="Key: E" onClick={() => void reveal(node)}>
+            Show in {FILE_MANAGER}
+          </button>
+        </p>
+      )}
       <div className="preview">
         {!preview && <p>Loading preview…</p>}
         {preview?.kind === 'image' && (

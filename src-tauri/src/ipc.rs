@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ impl AdapterRegistry {
     }
 
     /// Runs `task` with the active adapter on the blocking thread pool.
-    async fn run<T: Send + 'static>(
+    pub(crate) async fn run<T: Send + 'static>(
         &self,
         task: impl FnOnce(&dyn Adapter) -> Result<T> + Send + 'static,
     ) -> Result<T, String> {
@@ -114,6 +114,49 @@ pub async fn adapter_preview(
     registry.run(move |adapter| adapter.preview(&id)).await
 }
 
+/// File types that Windows runs when they are opened. One stray key press must not do that.
+const PROGRAM_TYPES: [&str; 17] = [
+    "exe", "com", "bat", "cmd", "scr", "pif", "msi", "vbs", "vbe", "jse", "wsf", "wsh", "hta",
+    "reg", "lnk", "jar", "cpl",
+];
+
+fn is_program(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        let extension = extension.to_string_lossy().to_lowercase();
+        PROGRAM_TYPES.contains(&extension.as_str())
+    }) && !path.is_dir()
+}
+
+/// Opens a file in its default app, or a folder in the file manager.
+#[tauri::command]
+pub async fn open_in_app(registry: State<'_, AdapterRegistry>, id: String) -> Result<(), String> {
+    registry
+        .run(move |adapter| {
+            let path = adapter.local_path(&id)?;
+            if is_program(&path) {
+                bail!("Opening this would run it. Show it in the file manager instead.");
+            }
+            tauri_plugin_opener::open_path(&path, None::<&str>)
+                .map_err(|e| anyhow!("Could not open {}: {e}", path.display()))
+        })
+        .await
+}
+
+/// Shows a file or folder selected inside its parent in the file manager.
+#[tauri::command]
+pub async fn reveal_in_folder(
+    registry: State<'_, AdapterRegistry>,
+    id: String,
+) -> Result<(), String> {
+    registry
+        .run(move |adapter| {
+            let path = adapter.local_path(&id)?;
+            tauri_plugin_opener::reveal_item_in_dir(&path)
+                .map_err(|e| anyhow!("Could not show {}: {e}", path.display()))
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn set_adapter(
     registry: State<'_, AdapterRegistry>,
@@ -169,6 +212,23 @@ mod tests {
             let error = set(&registry, name, config).unwrap_err();
             assert!(error.starts_with(message), "{error}");
             assert_eq!(root_id(&registry), before);
+        }
+    }
+
+    #[test]
+    fn programs_are_told_apart_from_documents() {
+        let dir = tempdir().unwrap();
+        let folder = dir.path().join("setup.exe");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(!is_program(&folder));
+        for (name, expected) in [
+            ("run.BAT", true),
+            ("app.exe", true),
+            ("notes.md", false),
+            ("main.py", false),
+            ("exe", false),
+        ] {
+            assert_eq!(is_program(&dir.path().join(name)), expected, "{name}");
         }
     }
 

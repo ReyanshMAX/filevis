@@ -1,5 +1,6 @@
 use crate::types::{AdapterResult, Node, NodePreview};
 use anyhow::Result;
+use std::path::PathBuf;
 
 pub mod filesystem;
 pub mod git;
@@ -15,4 +16,6 @@ pub trait Adapter: Send + Sync {
     fn list_children(&self, parent_id: &str) -> Result<AdapterResult>;
     fn get_node(&self, id: &str) -> Result<Node>;
     fn preview(&self, id: &str) -> Result<NodePreview>;
+    /// Where the node is on disk, for opening it in another program.
+    fn local_path(&self, id: &str) -> Result<PathBuf>;
 }

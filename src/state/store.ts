@@ -40,6 +40,9 @@ interface AtlasState {
   notice: { text: string; at: number } | null;
 
   setLevel: (level: Level, breadcrumbs: Breadcrumb[]) => void;
+  /** New contents for the open level. Hover, selection and details stay where they can. */
+  updateLevel: (level: Level) => void;
+  setBreadcrumbs: (breadcrumbs: Breadcrumb[]) => void;
   setHovered: (id: string | null) => void;
   setSelected: (id: string | null) => void;
   setDetail: (node: Node | null) => void;
@@ -98,6 +101,25 @@ export const useAtlasStore = create<AtlasState>((set) => ({
       detailNode: null,
       notice: null,
     }),
+  updateLevel: (level) =>
+    set((s) => {
+      const byId = new Map(level.nodes.map((n) => [n.id, n]));
+      const isHere = (id: string) => byId.has(id) || id === level.root.id || id === TRUNCATED_ID;
+      const keep = (id: string | null) => (id !== null && isHere(id) ? id : null);
+      const detailGone = s.detailNode !== null && !isHere(s.detailNode.id);
+      return {
+        currentNodes: capNodes(level),
+        levelNodes: level.nodes,
+        levelTotal: level.total,
+        hoveredId: keep(s.hoveredId),
+        selectedId: keep(s.selectedId),
+        detailNode: detailGone ? null : s.detailNode && (byId.get(s.detailNode.id) ?? s.detailNode),
+        notice: detailGone
+          ? { text: `${s.detailNode?.label} was deleted.`, at: Date.now() }
+          : s.notice,
+      };
+    }),
+  setBreadcrumbs: (breadcrumbs) => set({ breadcrumbs }),
   setHovered: (hoveredId) => set((s) => (s.hoveredId === hoveredId ? s : { hoveredId })),
   setSelected: (selectedId) => set({ selectedId }),
   setDetail: (detailNode) => set({ detailNode }),

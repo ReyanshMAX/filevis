@@ -6,6 +6,7 @@ import type { Node, NodeType } from '../state/types';
 import { MAX_NODES, useAtlasStore } from '../state/store';
 import { getGeometry } from './geometry-registry';
 import { positionsMap } from './positions-map';
+import { EDITED, glowOf } from './edit-glow';
 import { nodeScales, nodeEmissive } from './instance-overrides';
 import { HOVER, SELECTED, crowdScale, nodeColor, nodeSize } from './node-visuals';
 import { commandBus } from '../input/command-bus';
@@ -62,6 +63,7 @@ function TypedInstancedMesh({ type, items }: { type: NodeType; items: Item[] }) 
     const mesh = meshRef.current;
     if (!mesh) return;
     const { hoveredId, selectedId } = useAtlasStore.getState();
+    const now = Date.now();
     mesh.count = items.length;
     mesh.boundingSphere = EVERYWHERE;
 
@@ -73,7 +75,11 @@ function TypedInstancedMesh({ type, items }: { type: NodeType; items: Item[] }) 
       mesh.setMatrixAt(i, matrix);
 
       tint.copy(node.id === selectedId ? SELECTED : node.id === hoveredId ? HOVER : color);
-      mesh.setColorAt(i, tint.multiplyScalar(nodeEmissive.get(node.id) ?? 1));
+      const glow = glowOf(node.id, now);
+      // Stay fully in the live colour while the brightness falls, then fade back.
+      if (glow > 0 && node.id !== selectedId && node.id !== hoveredId)
+        tint.lerp(EDITED, Math.min(1, glow * 2.5));
+      mesh.setColorAt(i, tint.multiplyScalar((nodeEmissive.get(node.id) ?? 1) * (1 + 0.7 * glow)));
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

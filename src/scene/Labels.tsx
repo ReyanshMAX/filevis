@@ -3,6 +3,8 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useAtlasStore } from '../state/store';
 import type { Node } from '../state/types';
+import { glowOf } from './edit-glow';
+import { marker } from './EditMarker';
 import { nodeScales } from './instance-overrides';
 import { positionsMap } from './positions-map';
 
@@ -95,6 +97,7 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
       leader.current?.removeAttribute('points');
     }
 
+    const now = Date.now();
     const candidates: Candidate[] = [];
     const consider = (node: Node, offset: number) => {
       const pos = positionsMap.get(node.id);
@@ -102,7 +105,11 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
       _v.copy(pos).applyMatrix4(world.matrixWorld);
       const z = _v.z;
       const pinned = node.id === hoveredId || node.id === selectedId;
-      if (!pinned && node !== currentRoot && z < 0 && currentNodes.length > MAX_LABELS) return;
+      const edited = glowOf(node.id, now) > 0.15;
+      // The file Follow turns to ends up in front of the centre, and its name matters more.
+      const visited = edited && node.id === marker.nodeId;
+      if (!pinned && !edited && node !== currentRoot && z < 0 && currentNodes.length > MAX_LABELS)
+        return;
       _v.y -= offset;
       _v.project(camera);
       if (!Number.isFinite(_v.x + _v.y) || _v.z > 1) return;
@@ -113,7 +120,8 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
         z,
         // A label already on screen gets a small bonus, so neighbours do not flicker.
         rank:
-          (pinned ? 100 : node === currentRoot ? 50 : z) + (shown.current.has(node.id) ? 0.5 : 0),
+          (pinned ? 100 : visited ? 60 : node === currentRoot ? 50 : edited ? z + 20 : z) +
+          (shown.current.has(node.id) ? 0.5 : 0),
       });
     };
     if (currentRoot) consider(currentRoot, 0.75);
@@ -133,7 +141,7 @@ export function Labels({ worldRef }: { worldRef: React.RefObject<THREE.Group | n
       const text = clip(c.node.label);
       if (el.textContent !== text) el.textContent = text;
       el.style.display = 'block';
-      el.style.opacity = c.rank >= 50 ? '1' : (0.45 + 0.055 * (c.z + 5)).toFixed(2);
+      el.style.opacity = c.rank >= 10 ? '1' : (0.45 + 0.055 * (c.z + 5)).toFixed(2);
       el.style.transform = `translate(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px) translate(-50%,0)`;
       placed.push({ id: c.node.id, x: c.x, y: c.y, w });
       shown.current.add(c.node.id);

@@ -1,6 +1,6 @@
 use std::fs::{self, DirEntry, File, Metadata};
 use std::io::{self, ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::{self, Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{anyhow, bail, Result};
@@ -104,12 +104,24 @@ impl Adapter for FilesystemAdapter {
         };
         preview.map_err(|e| describe_io_error(&e, path))
     }
+
+    /// A link is returned as itself, even if its target is outside the opened folder.
+    fn local_path(&self, id: &str) -> Result<PathBuf> {
+        let path = path::absolute(strip_verbatim(id)).unwrap_or_default();
+        // On Windows, `absolute` has already resolved any `..`.
+        let goes_up = path.components().any(|part| part == Component::ParentDir);
+        if goes_up || !path.starts_with(&self.root_path) {
+            bail!("This is outside the opened folder: {id}");
+        }
+        fs::symlink_metadata(&path).map_err(|e| describe_io_error(&e, &path))?;
+        Ok(path)
+    }
 }
 
 /// Removes the `\\?\` prefix that `canonicalize` adds on Windows.
 /// `\\?\UNC\server\share` becomes `\\server\share`. Forms that are only valid
 /// with the prefix, such as `\\?\Volume{...}`, are kept.
-fn strip_verbatim(path: &str) -> String {
+pub(crate) fn strip_verbatim(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");
     }
@@ -128,7 +140,7 @@ fn describe_io_error(error: &io::Error, path: &Path) -> anyhow::Error {
     }
 }
 
-fn require_folder(path: &Path) -> Result<()> {
+pub(crate) fn require_folder(path: &Path) -> Result<()> {
     let metadata = fs::metadata(path).map_err(|e| describe_io_error(&e, path))?;
     if !metadata.is_dir() {
         bail!("Not a folder: {}", path.display());
@@ -155,7 +167,7 @@ fn is_hidden(entry: &DirEntry) -> bool {
 }
 
 #[cfg(windows)]
-fn has_hidden_attribute(metadata: &Metadata) -> bool {
+pub(crate) fn has_hidden_attribute(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN: u32 = 0x2;
     const SYSTEM: u32 = 0x4;
@@ -163,7 +175,7 @@ fn has_hidden_attribute(metadata: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn has_hidden_attribute(_: &Metadata) -> bool {
+pub(crate) fn has_hidden_attribute(_: &Metadata) -> bool {
     false
 }
 
@@ -411,6 +423,41 @@ mod tests {
         let error = adapter
             .list_children(&missing.to_string_lossy())
             .unwrap_err();
+        assert!(error.to_string().starts_with("Not found: "));
+    }
+
+    #[test]
+    fn local_path_stays_inside_the_root() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir(dir.path().join("root-sibling")).unwrap();
+        let name = "a & b, (ü) 100%.txt";
+        fs::write(root.join(name), "").unwrap();
+        fs::write(dir.path().join("secret.txt"), "").unwrap();
+
+        let adapter = FilesystemAdapter::new(root);
+        let root = adapter.root().unwrap().id;
+        assert_eq!(adapter.local_path(&root).unwrap(), Path::new(&root));
+        for node in adapter.list_children(&root).unwrap().nodes {
+            assert_eq!(adapter.local_path(&node.id).unwrap(), Path::new(&node.id));
+        }
+
+        let below = |rest: &str| format!("{root}{}{rest}", path::MAIN_SEPARATOR);
+        for outside in [
+            below("../secret.txt"),
+            below("sub/../../secret.txt"),
+            below(".."),
+            format!("{root}-sibling"),
+            dir.path().to_string_lossy().into_owned(),
+            "sub".to_string(),
+            String::new(),
+        ] {
+            let error = adapter.local_path(&outside).unwrap_err().to_string();
+            assert!(error.starts_with("This is outside the opened"), "{error}");
+        }
+
+        let error = adapter.local_path(&below("missing")).unwrap_err();
         assert!(error.to_string().starts_with("Not found: "));
     }
 

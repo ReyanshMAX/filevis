@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use git2::{Commit, ErrorCode, Oid, Repository};
 use time::{OffsetDateTime, UtcOffset};
 
@@ -124,6 +124,10 @@ impl Adapter for GitAdapter {
             truncated: false,
         })
     }
+
+    fn local_path(&self, _id: &str) -> Result<PathBuf> {
+        bail!("A commit is not a file on disk.")
+    }
 }
 
 #[cfg(test)]
@@ -160,6 +164,10 @@ mod tests {
                 text: "First\n\nBody\n\nAuthor: Ada\nDate: 2026-12-24 16:30 -08:00".into(),
                 truncated: false,
             }
+        );
+        assert_eq!(
+            adapter.local_path(&root.id).unwrap_err().to_string(),
+            "A commit is not a file on disk."
         );
     }
 }

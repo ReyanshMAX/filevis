@@ -19,7 +19,7 @@ if (!source) {
 }
 const output = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  '../src/adapters/sample-tree.json',
+  '../src/adapters/sample-tree.json'
 );
 
 const nodes = [];
@@ -50,7 +50,7 @@ const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 async function visit(directory, id, parentId, label) {
   // Same rules as the Rust adapter: hidden entries are skipped.
   const entries = (await readdir(directory, { withFileTypes: true })).filter(
-    (entry) => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isFile()),
+    (entry) => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isFile())
   );
   const folders = entries.filter((entry) => entry.isDirectory()).sort(byName);
   const files = entries.filter((entry) => entry.isFile()).sort(byName);

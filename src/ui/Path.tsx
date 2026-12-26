@@ -1,4 +1,6 @@
+import { stopFollowing } from '../state/activity';
 import { goTo } from '../state/navigation';
+import { FILE_MANAGER, isOpenable, openInApp } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
 
 /** Where you are: ancestors on one line, the open folder below them. */
@@ -14,12 +16,24 @@ export function Path() {
         <ol>
           {crumbs.map((c, i) => (
             <li key={c.root.id}>
-              <button onClick={() => goTo(i)}>{c.root.label}</button>
+              <button
+                onClick={() => {
+                  stopFollowing();
+                  goTo(i);
+                }}
+              >
+                {c.root.label}
+              </button>
             </li>
           ))}
         </ol>
       )}
-      <h1>{root.label}</h1>
+      <div className="heading">
+        <h1>{root.label}</h1>
+        {isOpenable(root) && (
+          <button onClick={() => void openInApp(root)}>Open in {FILE_MANAGER}</button>
+        )}
+      </div>
       <p>
         {total === 0 ? 'Empty' : total === 1 ? '1 item' : `${total.toLocaleString('en')} items`}
       </p>

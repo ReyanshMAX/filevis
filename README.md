@@ -19,8 +19,16 @@ It is modelled on the hologram workspace in Iron Man 2.
 | `Esc` | Close the file panel |
 | `R` | Reset the view |
 | `M` | Sound on or off. It starts off |
+| `O` | Desktop: open the selected or hovered item in its default app, or a folder in File Explorer |
+| `E` | Desktop: show it in File Explorer |
 
 Size shows how big a file is, or how many items a folder holds. Brightness shows how recently it changed.
+
+## Live edits
+
+Leave Atlas open on a second monitor while a coding agent works. A marker flies to each file as it changes, edited files glow for about 20 seconds, and new and deleted files appear and disappear in place. Turn on **Follow** and the view goes wherever the edits are. Any input from you turns it off.
+
+The desktop app watches the folder you opened, so it shows edits from any agent, editor or shell command. It does not know who made them. It ignores hidden files, temporary files, and folders such as `node_modules` and `target`. The browser demo cannot watch files, so it has a scripted replay instead.
 
 ## Run it
 
@@ -49,12 +57,16 @@ To rebuild the sample project after editing it: `node scripts/build-sample-tree.
 Works, and was tested on Windows 11:
 
 - The full journey in a browser, and in the packaged desktop app on real files: load, turn, zoom, open two levels, go back, preview, search, empty folder
-- 60 fps with 201 nodes on Intel integrated graphics
+- Live edits on real files, including atomic saves, new nested folders, deletions, and an edit deep below a watched home folder
+- Opening files in their default app and showing them in File Explorer
+- 60 fps with 201 nodes, and while following edits, on Intel integrated graphics
 
 Limits:
 
 - A folder shows at most 200 items. Search still finds the rest.
 - Search covers about the first 15,000 items under the folder you opened, and says so when it has not seen everything. Opening a folder extends it from there. It skips folders with more than 2,000 items, and ones like `node_modules`, until you open them.
+- Renaming, moving or deleting a whole folder is not reported as edits to the files in it.
+- Atlas does not open programs, such as `.exe` and `.bat` files, because that would run them. It shows them in File Explorer.
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
@@ -68,5 +80,7 @@ Atlas was started on 28 May 2026 and stopped on 1 June with no nodes visible on 
 - Rebuilt loading, level transitions, camera, labels and edges.
 - Added search, file previews, path links, and size and recency encoding.
 - Added the browser demo and its sample project.
-- Rewrote the Rust backend's error handling and added 20 tests.
+- Added live edits: a file watcher, the marker, Follow, and the replay in the demo.
+- Added opening files and folders in their default app or File Explorer.
+- Rewrote the Rust backend's error handling and added 42 tests.
 - Removed voice navigation, which depended on a third-party API key.

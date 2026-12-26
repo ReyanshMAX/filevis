@@ -12,7 +12,8 @@ import { SPHERE_RADIUS, sphereDirections } from '../layout/spherical-force';
 import { flyToNode } from '../scene/camera-rig';
 import { delay } from '../animation/tween-manager';
 import { positionsMap } from '../scene/positions-map';
-import { buildIndex, pathTo } from './search-index';
+import { parentPath, isInside } from './paths';
+import { buildIndex, levelOf, pathTo } from './search-index';
 import { capNodes, useAtlasStore } from './store';
 import type { Breadcrumb, Level } from './store';
 import { TRUNCATED_ID, isContainer } from './types';
@@ -120,21 +121,69 @@ function asBreadcrumb(level: Level): Breadcrumb {
   return { ...level, positions, orientation: new THREE.Quaternion() };
 }
 
+/** Show the last level of a path straight away. False if there is none or it was interrupted. */
+async function jumpTo(path: Level[] | null): Promise<boolean> {
+  const store = useAtlasStore.getState();
+  const here = path?.[path.length - 1];
+  if (!path || !here) return false;
+  const isCurrent = beginRun();
+  store.setPhase('settling');
+  presentLevel(here, path.slice(0, -1).map(asBreadcrumb));
+  await delay(500);
+  if (!isCurrent()) return false;
+  store.setPhase('idle');
+  return true;
+}
+
+export async function untilIdle(): Promise<void> {
+  while (useAtlasStore.getState().phase !== 'idle') await delay(50);
+}
+
+/** More levels than this in one go is a jump, not a journey. */
+const MAX_STEPS = 2;
+
+/**
+ * Move the view to a file for the user: through the folders on the way when they are few,
+ * straight there otherwise. Nothing is selected and no details open. Stops between steps
+ * when `still` turns false. `cut` skips the camera flight.
+ */
+export async function travelTo(
+  id: string,
+  { still, cut }: { still: () => boolean; cut: boolean }
+): Promise<void> {
+  const folder = parentPath(id);
+  const here = () => useAtlasStore.getState().currentRoot?.id;
+
+  if (here() !== folder) {
+    const target = levelOf(folder);
+    if (!target) return;
+    const path = [...(pathTo(folder) ?? []), target];
+    const { breadcrumbs, currentRoot } = useAtlasStore.getState();
+    const open = [...breadcrumbs.map((c) => c.root.id), currentRoot?.id ?? ''];
+    const above = open.map((o) => o === folder || isInside(folder, o)).lastIndexOf(true);
+    const down = path.slice(above + 1).map((level) => level.root);
+    const up = above < open.length - 1;
+    if (cut || above < 0 || Number(up) + down.length > MAX_STEPS) {
+      if (!(await jumpTo(path))) return;
+    } else {
+      if (up) {
+        await closeTo(above);
+        await untilIdle();
+      }
+      for (const step of down) {
+        if (!still() || here() !== step.parent_id) return;
+        await openNode(step);
+      }
+    }
+  }
+  if (still() && here() === folder && positionsMap.has(id)) flyToNode(id, cut ? 1 : undefined);
+}
+
 /** Turn to a node anywhere in the indexed tree, opening its folder first if needed. */
 export async function focusNode(node: Node): Promise<void> {
   const store = useAtlasStore.getState();
   if (store.phase !== 'idle') return;
-  if (!store.levelNodes.some((n) => n.id === node.id)) {
-    const path = pathTo(node.id);
-    const here = path?.pop();
-    if (!path || !here) return;
-    const isCurrent = beginRun();
-    store.setPhase('settling');
-    presentLevel(here, path.map(asBreadcrumb));
-    await delay(500);
-    if (!isCurrent()) return;
-    store.setPhase('idle');
-  }
+  if (!store.levelNodes.some((n) => n.id === node.id) && !(await jumpTo(pathTo(node.id)))) return;
   if (positionsMap.has(node.id)) flyToNode(node.id);
   store.setSelected(node.id);
   if (!isContainer(node)) store.setDetail(node);

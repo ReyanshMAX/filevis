@@ -1,0 +1,1068 @@
+//! Reports file edits under a folder while they happen, whichever program makes them.
+//!
+//! `notify` calls [`Translator`] on its own thread. That drops noise and queues the rest for a
+//! second thread, which merges changes in a [`Batch`] and hands each batch to a callback.
+
+use std::collections::HashMap;
+use std::fs::{self, Metadata};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{anyhow, Result};
+use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use tauri::{ipc::Channel, State};
+
+use crate::adapters::filesystem::{has_hidden_attribute, require_folder, strip_verbatim};
+use crate::ipc::AdapterRegistry;
+
+/// A batch is sent once nothing has changed for this long...
+const QUIET: Duration = Duration::from_millis(150);
+/// ...or this long after its first change.
+const MAX_WAIT: Duration = Duration::from_millis(400);
+/// Most edits in one batch. The newest are kept.
+const MAX_EDITS: usize = 200;
+/// Most files remembered between batches. More than `MAX_EDITS`, as many turn out to be nothing.
+const MAX_PENDING: usize = 1000;
+/// When the queue is full, `notify` waits and Windows drops what does not fit in its buffer.
+const MAX_QUEUED: usize = 1024;
+/// A file whose content was just edited has a modified time this close to the event.
+const EDIT_TIME_TOLERANCE: Duration = Duration::from_secs(3);
+
+const IGNORED_NAMES: [&str; 9] = [
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    "venv",
+    "site-packages",
+    "AppData",
+    // Vim creates this file to test whether a folder is writable.
+    "4913",
+];
+
+/// Mirrors `FileEdit` in `src/adapters/adapter.ts`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FileEdit {
+    /// The id `FilesystemAdapter` gives the same file.
+    id: String,
+    kind: EditKind,
+    /// Unix milliseconds.
+    at: u64,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum EditKind {
+    Created,
+    Modified,
+    Removed,
+}
+
+/// The one active watch.
+#[derive(Default)]
+pub struct WatchRegistry {
+    active: Mutex<Option<(u64, Watch)>>,
+    last_id: AtomicU64,
+}
+
+impl WatchRegistry {
+    fn next_id(&self) -> u64 {
+        self.last_id.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Replaces the active watch, unless that one was asked for later than this one.
+    fn activate(&self, id: u64, watch: Watch) {
+        let mut active = lock(&self.active);
+        if active.as_ref().is_none_or(|(active_id, _)| *active_id < id) {
+            *active = Some((id, watch));
+        }
+    }
+
+    /// Does nothing if a newer watch has taken over.
+    fn stop(&self, id: u64) {
+        lock(&self.active).take_if(|(active_id, _)| *active_id == id);
+    }
+}
+
+#[tauri::command]
+pub async fn watch_start(
+    adapters: State<'_, AdapterRegistry>,
+    watches: State<'_, WatchRegistry>,
+    root: String,
+    on_edits: Channel<Vec<FileEdit>>,
+) -> Result<u64, String> {
+    let id = watches.next_id();
+    let watch = adapters
+        .run(move |adapter| {
+            let root = adapter.local_path(&root)?;
+            Watch::start(&root, move |edits| on_edits.send(edits).is_ok())
+        })
+        .await?;
+    watches.activate(id, watch);
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn watch_stop(watches: State<'_, WatchRegistry>, watch_id: u64) -> Result<(), String> {
+    watches.stop(watch_id);
+    Ok(())
+}
+
+/// Empty once the watch has ended. Dropping the watcher also ends both threads.
+type SharedWatcher = Arc<Mutex<Option<RecommendedWatcher>>>;
+
+/// Runs until it is dropped or its callback returns false.
+struct Watch {
+    watcher: SharedWatcher,
+}
+
+impl Watch {
+    /// `root` must be the root id of a `FilesystemAdapter`.
+    fn start(
+        root: &Path,
+        on_edits: impl FnMut(Vec<FileEdit>) -> bool + Send + 'static,
+    ) -> Result<Self> {
+        require_folder(root)?;
+        let (queue, changes) = sync_channel(MAX_QUEUED);
+        let watcher = open_watcher(root, &queue)
+            .map_err(|e| anyhow!("Could not watch {}: {e}", root.display()))?;
+        // The watcher now has the only sender, so dropping it disconnects `changes`.
+        drop(queue);
+
+        let watcher = Arc::new(Mutex::new(Some(watcher)));
+        let batch = Batch::new(root.to_path_buf());
+        thread::Builder::new()
+            .name("file edits".to_string())
+            .spawn({
+                let watcher = watcher.clone();
+                move || deliver(batch, &changes, &watcher, on_edits)
+            })?;
+        Ok(Self { watcher })
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        lock(&self.watcher).take();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn open_watcher(root: &Path, queue: &SyncSender<Change>) -> notify::Result<RecommendedWatcher> {
+    let open = |tells_folders_apart: bool| {
+        let mut translator = Translator::new(root.to_path_buf());
+        let queue = queue.clone();
+        let mut watcher = RecommendedWatcher::new(
+            move |event: notify::Result<Event>| {
+                for change in event.iter().flat_map(|event| translator.translate(event)) {
+                    // Fails only when the watch is ending.
+                    let _ = queue.send(change);
+                }
+            },
+            Config::default().with_windows_extended_information(tells_folders_apart),
+        )?;
+        watcher.watch(root, RecursiveMode::Recursive)?;
+        Ok(watcher)
+    };
+    // Drives that are not NTFS can refuse the first form. With the second, a removed folder
+    // is reported like a removed file.
+    open(true).or_else(|_| open(false))
+}
+
+#[derive(Debug, PartialEq)]
+struct Change {
+    path: PathBuf,
+    action: Action,
+    /// Old path, if the file appeared under a new name.
+    renamed_from: Option<PathBuf>,
+    at: SystemTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Appeared,
+    Edited,
+    Gone,
+    /// What appeared or went at this path was a folder.
+    WasFolder,
+}
+
+/// Turns `notify` events into changes to files, without noise.
+struct Translator {
+    root: PathBuf,
+    /// Old path of a rename whose new path is the next event.
+    renamed_from: Option<PathBuf>,
+}
+
+impl Translator {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            renamed_from: None,
+        }
+    }
+
+    fn translate(&mut self, event: &Event) -> Option<Change> {
+        let path = event.paths.first()?;
+        let renamed_from = self.renamed_from.take();
+        let action = match event.kind {
+            EventKind::Create(CreateKind::Folder) => return None,
+            EventKind::Remove(RemoveKind::Folder) => Action::WasFolder,
+            EventKind::Create(_) => Action::Appeared,
+            EventKind::Remove(_) => Action::Gone,
+            EventKind::Modify(ModifyKind::Name(mode)) => match mode {
+                RenameMode::From => {
+                    self.renamed_from = Some(path.clone());
+                    Action::Gone
+                }
+                // Only the new path can tell whether a folder was renamed.
+                RenameMode::To if path.is_dir() => {
+                    return self.change(&renamed_from?, Action::WasFolder, None)
+                }
+                RenameMode::To => Action::Appeared,
+                RenameMode::Any if fs::symlink_metadata(path).is_ok() => Action::Appeared,
+                RenameMode::Any => Action::Gone,
+                // Follows a From and a To for the same rename.
+                RenameMode::Both | RenameMode::Other => return None,
+            },
+            EventKind::Modify(ModifyKind::Metadata(_)) => return None,
+            EventKind::Modify(_) => Action::Edited,
+            _ => return None,
+        };
+        self.change(path, action, renamed_from)
+    }
+
+    fn change(&self, path: &Path, action: Action, renamed_from: Option<PathBuf>) -> Option<Change> {
+        (!is_noise(&self.root, path)).then(|| Change {
+            path: path.to_path_buf(),
+            action,
+            renamed_from,
+            at: SystemTime::now(),
+        })
+    }
+}
+
+/// Judges only the part below `root`, as the user may open a folder inside `.config`.
+fn is_noise(root: &Path, path: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return true;
+    };
+    let ignored = |part: Component| {
+        let name = part.as_os_str().to_string_lossy();
+        name.starts_with('.') || IGNORED_NAMES.contains(&name.as_ref())
+    };
+    match inside.file_name() {
+        None => true,
+        Some(name) => is_temp_name(&name.to_string_lossy()) || inside.components().any(ignored),
+    }
+}
+
+/// Names that editors and agents write to before renaming the file over the real one.
+fn is_temp_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains(".tmp.")
+        || [".tmp", "~", ".swp", ".crswap"]
+            .iter()
+            .any(|ending| name.ends_with(ending))
+}
+
+/// Collects changes into batches until the watch is dropped or `on_edits` returns false.
+fn deliver(
+    mut batch: Batch,
+    changes: &Receiver<Change>,
+    watcher: &SharedWatcher,
+    mut on_edits: impl FnMut(Vec<FileEdit>) -> bool,
+) {
+    loop {
+        let next = match batch.due() {
+            None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(due) => changes.recv_timeout(due.saturating_duration_since(Instant::now())),
+        };
+        match next {
+            Ok(change) => batch.add(change),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if batch.due().is_none_or(|due| due > Instant::now()) {
+            continue;
+        }
+        let edits = batch.take_edits();
+        if lock(watcher).is_none() {
+            return;
+        }
+        if !edits.is_empty() && !on_edits(edits) {
+            lock(watcher).take();
+            return;
+        }
+    }
+}
+
+/// What has happened to each file since the last batch.
+struct Batch {
+    root: PathBuf,
+    files: HashMap<String, PendingFile>,
+    /// Modified times of files reported in the last few seconds. One save causes several
+    /// events, and those that miss the batch must not count as another edit.
+    reported: HashMap<String, SystemTime>,
+    started: Instant,
+    last_change: Instant,
+    changes_seen: u64,
+}
+
+struct PendingFile {
+    path: PathBuf,
+    renamed_from: Option<PathBuf>,
+    /// Whether it was there before the first change.
+    existed: bool,
+    /// Whether it should be there after the last change.
+    exists: bool,
+    /// Whether it was created, removed or renamed, and not only written to.
+    replaced: bool,
+    /// Whether it was already held back once because the disk said otherwise.
+    held_back: bool,
+    at: SystemTime,
+    /// Position of the last change among all changes.
+    order: u64,
+}
+
+impl Batch {
+    fn new(root: PathBuf) -> Self {
+        let now = Instant::now();
+        Self {
+            root,
+            files: HashMap::new(),
+            reported: HashMap::new(),
+            started: now,
+            last_change: now,
+            changes_seen: 0,
+        }
+    }
+
+    /// When to send the batch. None while it is empty.
+    fn due(&self) -> Option<Instant> {
+        (!self.files.is_empty()).then(|| (self.last_change + QUIET).min(self.started + MAX_WAIT))
+    }
+
+    fn add(&mut self, change: Change) {
+        let Change {
+            path,
+            action,
+            renamed_from,
+            at,
+        } = change;
+        if action == Action::WasFolder {
+            self.forget_folder(path);
+            return;
+        }
+
+        self.last_change = Instant::now();
+        if self.files.is_empty() {
+            self.started = self.last_change;
+        }
+        self.changes_seen += 1;
+
+        let file = self
+            .files
+            .entry(path_key(&path))
+            .or_insert_with(|| PendingFile {
+                path: path.clone(),
+                renamed_from: None,
+                existed: action != Action::Appeared,
+                exists: true,
+                replaced: false,
+                held_back: false,
+                at,
+                order: 0,
+            });
+        if action != Action::Edited {
+            file.exists = action == Action::Appeared;
+            file.replaced = true;
+        }
+        file.path = path;
+        file.renamed_from = renamed_from.or(file.renamed_from.take());
+        file.held_back = false;
+        file.at = at;
+        file.order = self.changes_seen;
+
+        if self.files.len() > MAX_PENDING {
+            self.forget_older_half();
+        }
+    }
+
+    /// Also forgets its earlier names. A folder that was renamed and then renamed again or
+    /// removed was already gone when the first rename was looked at.
+    fn forget_folder(&mut self, path: PathBuf) {
+        let mut next = Some(path);
+        while let Some(path) = next {
+            let file = self.files.remove(&path_key(&path));
+            next = file.and_then(|file| file.renamed_from);
+        }
+    }
+
+    fn forget_older_half(&mut self) {
+        let mut orders: Vec<u64> = self.files.values().map(|file| file.order).collect();
+        orders.sort_unstable();
+        let middle = orders[orders.len() / 2];
+        self.files.retain(|_, file| file.order >= middle);
+    }
+
+    /// Empties the batch and returns the net edits, oldest first.
+    fn take_edits(&mut self) -> Vec<FileEdit> {
+        let mut files: Vec<(String, PendingFile)> = self.files.drain().collect();
+        files.sort_unstable_by_key(|(_, file)| std::cmp::Reverse(file.order));
+
+        let now = SystemTime::now();
+        self.reported
+            .retain(|_, modified| is_same_moment(*modified, now));
+
+        let mut hidden_folders = HashMap::new();
+        let mut edits = Vec::new();
+        for (key, mut file) in files {
+            if edits.len() == MAX_EDITS {
+                break;
+            }
+            let on_disk = fs::symlink_metadata(&file.path).ok();
+            if on_disk.is_some() != file.exists && !file.held_back {
+                // A change that explains the difference is most likely on its way.
+                file.held_back = true;
+                self.files.insert(key, file);
+                continue;
+            }
+            if is_in_hidden_folder(&self.root, &file.path, &mut hidden_folders) {
+                continue;
+            }
+            let modified = on_disk.as_ref().and_then(|m| m.modified().ok());
+            if !file.replaced && modified.is_some() && modified.as_ref() == self.reported.get(&key)
+            {
+                continue;
+            }
+            if let Some(kind) = net_edit(&file, on_disk.as_ref()) {
+                if let Some(modified) = modified {
+                    self.reported.insert(key, modified);
+                }
+                edits.push(FileEdit {
+                    id: node_id(&self.root, &file.path, on_disk.as_ref()),
+                    kind,
+                    at: unix_millis(file.at),
+                });
+            }
+        }
+        self.started = Instant::now();
+        self.last_change = self.started;
+        edits.reverse();
+        edits
+    }
+}
+
+/// Windows treats names that differ only in case as the same file.
+fn path_key(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.into_owned()
+    }
+}
+
+/// None for anything that is not an edit to a file shown in the scene.
+fn net_edit(file: &PendingFile, on_disk: Option<&Metadata>) -> Option<EditKind> {
+    let Some(metadata) = on_disk else {
+        return file.existed.then_some(EditKind::Removed);
+    };
+    let is_folder = metadata.is_dir() || (metadata.is_symlink() && file.path.is_dir());
+    if is_folder || has_hidden_attribute(metadata) {
+        return None;
+    }
+    if !file.existed {
+        return Some(EditKind::Created);
+    }
+    // Windows also reports changed attributes and permissions as edits.
+    (file.replaced || was_edited_at(metadata, file.at)).then_some(EditKind::Modified)
+}
+
+fn was_edited_at(metadata: &Metadata, at: SystemTime) -> bool {
+    metadata
+        .modified()
+        .is_ok_and(|modified| is_same_moment(modified, at))
+}
+
+fn is_same_moment(a: SystemTime, b: SystemTime) -> bool {
+    let difference = a.duration_since(b).unwrap_or_else(|e| e.duration());
+    difference <= EDIT_TIME_TOLERANCE
+}
+
+fn is_in_hidden_folder(root: &Path, path: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
+    path.ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != root)
+        .any(|folder| {
+            *known.entry(folder.to_path_buf()).or_insert_with(|| {
+                fs::symlink_metadata(folder).is_ok_and(|m| has_hidden_attribute(&m))
+            })
+        })
+}
+
+/// The path with the names as they are on disk. An event can carry another casing.
+fn node_id(root: &Path, path: &Path, on_disk: Option<&Metadata>) -> String {
+    let real_path = match on_disk {
+        Some(metadata) if !metadata.is_symlink() => path.canonicalize().ok(),
+        // The last name is kept if the file is gone, or is a link that would be followed.
+        _ => path
+            .parent()
+            .zip(path.file_name())
+            .and_then(|(folder, name)| Some(folder.canonicalize().ok()?.join(name))),
+    };
+    real_path
+        .map(|path| strip_verbatim(&path.to_string_lossy()))
+        .filter(|id| Path::new(id).starts_with(root))
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+fn unix_millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::{filesystem::FilesystemAdapter, Adapter};
+    use serde_json::json;
+    use std::fs::File;
+    use std::sync::mpsc::channel;
+    use std::sync::Weak;
+    use tempfile::{tempdir, TempDir};
+    use EditKind::{Created, Modified, Removed};
+
+    /// Generous, as it only delays a failing test.
+    const DEADLINE: Duration = Duration::from_secs(20);
+    /// Written last, to show that everything before it has been handled.
+    const LAST: &str = "last.txt";
+
+    struct Folder {
+        _dir: TempDir,
+        root: PathBuf,
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            let dir = tempdir().unwrap();
+            let adapter = FilesystemAdapter::new(dir.path().to_path_buf());
+            let root = PathBuf::from(adapter.root().unwrap().id);
+            Self { _dir: dir, root }
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.root.join(name)
+        }
+
+        fn write(&self, name: &str) {
+            let path = self.path(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+
+        fn rename(&self, from: &str, to: &str) {
+            fs::rename(self.path(from), self.path(to)).unwrap();
+        }
+
+        fn name_of(&self, edit: &FileEdit) -> String {
+            let path = Path::new(&edit.id).strip_prefix(&self.root).unwrap();
+            path.to_string_lossy().replace('\\', "/")
+        }
+
+        fn watch(&self) -> (Watch, Receiver<Vec<FileEdit>>) {
+            let (sender, batches) = channel();
+            let watch = Watch::start(&self.root, move |edits| sender.send(edits).is_ok());
+            (watch.unwrap(), batches)
+        }
+
+        /// Every edit reported from now until after `LAST` is written.
+        fn edits_so_far(&self, batches: &Receiver<Vec<FileEdit>>) -> Vec<(String, EditKind)> {
+            self.write(LAST);
+            let mut edits = Vec::new();
+            loop {
+                for edit in batches.recv_timeout(DEADLINE).expect("no edit arrived") {
+                    let name = self.name_of(&edit);
+                    if name == LAST {
+                        return edits;
+                    }
+                    edits.push((name, edit.kind));
+                }
+            }
+        }
+
+        /// The net edits of these changes, without a watcher.
+        fn merge(&self, changes: &[(&str, Action)]) -> Vec<(String, EditKind)> {
+            let mut batch = Batch::new(self.root.clone());
+            for (name, action) in changes {
+                batch.add(change(self.path(name), *action));
+            }
+            let edits = batch.take_edits();
+            assert!(batch.files.is_empty());
+            edits.iter().map(|e| (self.name_of(e), e.kind)).collect()
+        }
+    }
+
+    fn change(path: PathBuf, action: Action) -> Change {
+        let at = SystemTime::now();
+        Change {
+            path,
+            action,
+            renamed_from: None,
+            at,
+        }
+    }
+
+    fn edit(name: &str, kind: EditKind) -> (String, EditKind) {
+        (name.to_string(), kind)
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < DEADLINE, "timed out: {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The returned pointer is dead once the thread that owns the callback has ended.
+    fn watch_with_probe(folder: &Folder, keep_going: bool) -> (Watch, Weak<()>, Receiver<()>) {
+        let (called, calls) = channel();
+        let probe = Arc::new(());
+        let weak = Arc::downgrade(&probe);
+        let watch = Watch::start(&folder.root, move |_| {
+            let _probe = &probe;
+            let _ = called.send(());
+            keep_going
+        });
+        (watch.unwrap(), weak, calls)
+    }
+
+    #[test]
+    fn json_matches_the_frontend_type() {
+        let edit = FileEdit {
+            id: "a".into(),
+            kind: Modified,
+            at: 5,
+        };
+        assert_eq!(
+            serde_json::to_value(edit).unwrap(),
+            json!({"id": "a", "kind": "modified", "at": 5})
+        );
+    }
+
+    #[test]
+    fn reports_create_edit_and_remove() {
+        let folder = Folder::new();
+        let (_watch, batches) = folder.watch();
+        folder.write("sub/a.txt");
+        let created = folder.edits_so_far(&batches);
+        assert_eq!(created, [edit("sub/a.txt", Created)]);
+
+        fs::write(folder.path("sub/a.txt"), "edited").unwrap();
+        let edited = folder.edits_so_far(&batches);
+        assert_eq!(edited, [edit("sub/a.txt", Modified)]);
+
+        fs::remove_file(folder.path("sub/a.txt")).unwrap();
+        fs::remove_dir(folder.path("sub")).unwrap();
+        let removed = folder.edits_so_far(&batches);
+        assert_eq!(removed, [edit("sub/a.txt", Removed)]);
+    }
+
+    #[test]
+    fn atomic_saves_show_only_the_real_file() {
+        let folder = Folder::new();
+        folder.write("old.ts");
+        let (_watch, batches) = folder.watch();
+        for (temp, target) in [("old.ts.tmp.4242.17", "old.ts"), ("new.ts.tmp", "new.ts")] {
+            folder.write(temp);
+            folder.rename(temp, target);
+        }
+        assert_eq!(
+            folder.edits_so_far(&batches),
+            [edit("old.ts", Modified), edit("new.ts", Created)]
+        );
+    }
+
+    /// Used by .NET programs. It first moves the target out of the way.
+    #[cfg(windows)]
+    #[test]
+    fn replace_file_is_one_edit() {
+        let folder = Folder::new();
+        folder.write("a & b.txt");
+        folder.write("a.tmp");
+        let (_watch, batches) = folder.watch();
+        let script = format!(
+            "[IO.File]::Replace('{}', '{}', '{}')",
+            folder.path("a.tmp").display(),
+            folder.path("a & b.txt").display(),
+            folder.path("a & b.txt~").display(),
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(folder.edits_so_far(&batches), [edit("a & b.txt", Modified)]);
+    }
+
+    #[test]
+    fn renames_are_a_remove_and_a_create() {
+        let folder = Folder::new();
+        folder.write("a.txt");
+        folder.write("folder/inside.txt");
+        let (_watch, batches) = folder.watch();
+        folder.rename("a.txt", "b.txt");
+        folder.rename("folder", "folder2");
+        folder.rename("folder2", "dist");
+        assert_eq!(
+            folder.edits_so_far(&batches),
+            [edit("a.txt", Removed), edit("b.txt", Created)]
+        );
+    }
+
+    #[test]
+    fn ignores_noise_but_not_in_the_root_itself() {
+        let outer = Folder::new();
+        let root = outer.path(".config/node_modules/app");
+        fs::create_dir_all(&root).unwrap();
+        let folder = Folder {
+            _dir: outer._dir,
+            root,
+        };
+        let (_watch, batches) = folder.watch();
+        for name in [
+            ".env",
+            ".git/index",
+            "node_modules/x/index.js",
+            "sub/target/debug/app.d",
+            "dist/a.js",
+            "build/a.js",
+            "__pycache__/a.pyc",
+            "venv/a.py",
+            "lib/site-packages/a.py",
+            "AppData/Local/a.log",
+            "a.tmp",
+            "A.TMP",
+            "a.ts.tmp.12.34",
+            "a.txt~",
+            "a.swp",
+            "a.crswap",
+            "4913",
+        ] {
+            folder.write(name);
+        }
+        folder.write("targets/builder.rs");
+        assert_eq!(
+            folder.edits_so_far(&batches),
+            [edit("targets/builder.rs", Created)]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ignores_hidden_files_and_folders() {
+        let folder = Folder::new();
+        for name in ["hidden/a.txt", "hidden.txt", "system.txt"] {
+            folder.write(name);
+        }
+        for (flag, name) in [("+h", "hidden"), ("+h", "hidden.txt"), ("+s", "system.txt")] {
+            let status = std::process::Command::new("attrib")
+                .arg(flag)
+                .arg(folder.path(name))
+                .status();
+            assert!(status.unwrap().success());
+        }
+        let changed = ["hidden/a.txt", "hidden.txt", "system.txt"];
+        assert_eq!(folder.merge(&changed.map(|n| (n, Action::Edited))), []);
+    }
+
+    #[test]
+    fn merges_to_the_net_result() {
+        use Action::{Appeared, Edited, Gone, WasFolder};
+        let folder = Folder::new();
+        folder.write("here");
+        folder.write("folder/x");
+        type Case = (
+            &'static [(&'static str, Action)],
+            &'static [(&'static str, EditKind)],
+        );
+        let cases: [Case; 10] = [
+            (
+                &[("here", Appeared), ("here", Edited)],
+                &[("here", Created)],
+            ),
+            (&[("here", Edited), ("here", Edited)], &[("here", Modified)]),
+            (&[("here", Gone), ("here", Appeared)], &[("here", Modified)]),
+            (
+                &[("here", Appeared), ("here", Gone), ("here", Appeared)],
+                &[("here", Created)],
+            ),
+            (&[("lost", Appeared), ("lost", Gone)], &[]),
+            (&[("lost", Edited), ("lost", Gone)], &[("lost", Removed)]),
+            (
+                &[("lost", Gone), ("lost", Appeared), ("lost", Gone)],
+                &[("lost", Removed)],
+            ),
+            (&[("lost", Gone), ("lost", WasFolder)], &[]),
+            (&[("folder", Edited)], &[]),
+            // Ordered by last change.
+            (
+                &[("here", Edited), ("lost", Gone), ("here", Edited)],
+                &[("lost", Removed), ("here", Modified)],
+            ),
+        ];
+        for (changes, expected) in cases {
+            let expected: Vec<_> = expected.iter().map(|(n, k)| edit(n, *k)).collect();
+            assert_eq!(folder.merge(changes), expected, "{changes:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_renamed_twice_is_not_a_file() {
+        let folder = Folder::new();
+        let mut batch = Batch::new(folder.root.clone());
+        batch.add(change(folder.path("one"), Action::Gone));
+        batch.add(Change {
+            renamed_from: Some(folder.path("one")),
+            ..change(folder.path("two"), Action::Appeared)
+        });
+        batch.add(change(folder.path("two"), Action::Gone));
+        batch.add(change(folder.path("two"), Action::WasFolder));
+        assert!(batch.files.is_empty());
+    }
+
+    /// As when a batch is sent halfway through a save.
+    #[test]
+    fn waits_once_when_the_disk_is_ahead_of_the_events() {
+        let folder = Folder::new();
+        folder.write("a.txt");
+        let mut batch = Batch::new(folder.root.clone());
+        batch.add(change(folder.path("a.txt"), Action::Gone));
+        assert_eq!(batch.take_edits(), []);
+        batch.add(change(folder.path("a.txt"), Action::Appeared));
+        assert_eq!(batch.take_edits()[0].kind, Modified);
+
+        // If no event follows, the disk is right.
+        batch.add(change(folder.path("missing"), Action::Edited));
+        assert_eq!(batch.take_edits(), []);
+        assert_eq!(batch.take_edits()[0].kind, Removed);
+        assert_eq!(batch.due(), None);
+    }
+
+    #[test]
+    fn late_events_of_a_reported_save_are_not_another_edit() {
+        let folder = Folder::new();
+        folder.write("a.txt");
+        let mut batch = Batch::new(folder.root.clone());
+        let mut report = |action| {
+            batch.add(change(folder.path("a.txt"), action));
+            batch.take_edits().first().map(|edit| edit.kind)
+        };
+        assert_eq!(report(Action::Appeared), Some(Created));
+        assert_eq!(report(Action::Edited), None);
+
+        let file = File::options().write(true).open(folder.path("a.txt"));
+        let next_save = SystemTime::now() + Duration::from_millis(50);
+        file.unwrap().set_modified(next_save).unwrap();
+        assert_eq!(report(Action::Edited), Some(Modified));
+        assert_eq!(report(Action::Edited), None);
+    }
+
+    #[test]
+    fn an_old_modified_time_means_no_edit() {
+        let folder = Folder::new();
+        folder.write("a.txt");
+        let file = File::options()
+            .write(true)
+            .open(folder.path("a.txt"))
+            .unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        drop(file);
+        assert_eq!(folder.merge(&[("a.txt", Action::Edited)]), []);
+        // Replaced by an older version, as `git checkout` or `mv` can do.
+        assert_eq!(
+            folder.merge(&[("a.txt", Action::Gone), ("a.txt", Action::Appeared)]),
+            [edit("a.txt", Modified)]
+        );
+    }
+
+    #[test]
+    fn a_batch_keeps_the_newest_edits_oldest_first() {
+        let folder = Folder::new();
+        let names: Vec<String> = (0..MAX_EDITS + 50).map(|i| format!("{i:03}")).collect();
+        let changes: Vec<_> = names
+            .iter()
+            .inspect(|name| folder.write(name))
+            .map(|name| (name.as_str(), Action::Appeared))
+            .collect();
+        let expected: Vec<_> = names[50..].iter().map(|n| edit(n, Created)).collect();
+        assert_eq!(folder.merge(&changes), expected);
+    }
+
+    #[test]
+    fn a_batch_does_not_grow_without_limit() {
+        let mut batch = Batch::new(PathBuf::from("root"));
+        for i in 0..MAX_PENDING * 5 {
+            batch.add(change(format!("root/{i}").into(), Action::Gone));
+            assert!(batch.files.len() <= MAX_PENDING);
+        }
+        let newest = format!("root/{}", MAX_PENDING * 5 - 1);
+        assert!(batch.files.contains_key(&path_key(Path::new(&newest))));
+    }
+
+    #[test]
+    fn a_flood_arrives_in_capped_batches() {
+        let folder = Folder::new();
+        let (_watch, batches) = folder.watch();
+        for i in 0..3000 {
+            fs::write(folder.path(&format!("{i}.txt")), "").unwrap();
+        }
+        folder.write(LAST);
+        loop {
+            let batch = batches.recv_timeout(DEADLINE).expect("no edit arrived");
+            assert!(batch.len() <= MAX_EDITS);
+            if batch.iter().any(|edit| folder.name_of(edit) == LAST) {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn ids_equal_those_of_the_filesystem_adapter() {
+        let folder = Folder::new();
+        fs::create_dir(folder.path("Sub Folder")).unwrap();
+        fs::write(folder.path("Sub Folder/Añ & b.TXT"), "").unwrap();
+        let (_watch, batches) = folder.watch();
+        // Another casing opens the same file on Windows.
+        let name = if cfg!(windows) {
+            "sub folder/añ & B.txt"
+        } else {
+            "Sub Folder/Añ & b.TXT"
+        };
+        fs::write(folder.path(name), "edited").unwrap();
+        let edits = batches.recv_timeout(DEADLINE).unwrap();
+
+        let adapter = FilesystemAdapter::new(folder.root.clone());
+        let sub = &adapter
+            .list_children(&adapter.root().unwrap().id)
+            .unwrap()
+            .nodes[0];
+        let file = &adapter.list_children(&sub.id).unwrap().nodes[0];
+        assert_eq!(edits[0].id, file.id);
+
+        // Also when the event itself has another casing.
+        let mut batch = Batch::new(folder.root.clone());
+        batch.add(change(folder.path(name), Action::Edited));
+        assert_eq!(batch.take_edits()[0].id, file.id);
+    }
+
+    #[test]
+    fn a_late_stop_does_not_end_a_newer_watch() {
+        let folder = Folder::new();
+        let watches = WatchRegistry::default();
+        let (first, second, third) = (watches.next_id(), watches.next_id(), watches.next_id());
+
+        let (watch, first_thread, _) = watch_with_probe(&folder, true);
+        watches.activate(first, watch);
+        let (watch, batches) = folder.watch();
+        watches.activate(third, watch);
+        wait_until("replacing ends the old watch", || {
+            first_thread.upgrade().is_none()
+        });
+
+        // Asked for before the third, but slower to open.
+        let (watch, second_thread, _) = watch_with_probe(&folder, true);
+        watches.activate(second, watch);
+        wait_until("a late start is dropped", || {
+            second_thread.upgrade().is_none()
+        });
+
+        watches.stop(first);
+        watches.stop(second);
+        folder.write("a.txt");
+        assert_eq!(folder.edits_so_far(&batches), [edit("a.txt", Created)]);
+
+        watches.stop(third);
+        assert!(lock(&watches.active).is_none());
+        let start = Instant::now();
+        while batches.recv_timeout(DEADLINE).is_ok() {}
+        assert!(start.elapsed() < DEADLINE, "the thread did not end");
+    }
+
+    #[test]
+    fn a_closed_channel_ends_the_watch() {
+        let folder = Folder::new();
+        let (watch, thread, calls) = watch_with_probe(&folder, false);
+        folder.write("a.txt");
+        wait_until("the thread ends", || thread.upgrade().is_none());
+        assert!(lock(&watch.watcher).is_none());
+        assert_eq!(calls.iter().count(), 1);
+    }
+
+    #[test]
+    fn a_missing_folder_or_a_file_cannot_be_watched() {
+        let folder = Folder::new();
+        folder.write("a.txt");
+        for (name, message) in [("missing", "Not found: "), ("a.txt", "Not a folder: ")] {
+            let error = Watch::start(&folder.path(name), |_| true).err().unwrap();
+            assert!(error.to_string().starts_with(message), "{error}");
+        }
+    }
+
+    /// About what a coding agent does in two seconds.
+    #[test]
+    fn an_agent_session_is_reported_edit_by_edit() {
+        let folder = Folder::new();
+        for i in 0..12 {
+            folder.write(&format!("src/old{i}.ts"));
+        }
+        let (_watch, batches) = folder.watch();
+        let mut expected = Vec::new();
+        for i in 0..20 {
+            expected.push(match i {
+                0..6 => {
+                    fs::write(folder.path(&format!("src/old{i}.ts")), "edited").unwrap();
+                    edit(&format!("src/old{i}.ts"), Modified)
+                }
+                6..11 => {
+                    let (temp, target) = (
+                        format!("src/old{i}.ts.tmp.99.{i}"),
+                        format!("src/old{i}.ts"),
+                    );
+                    folder.write(&temp);
+                    folder.rename(&temp, &target);
+                    edit(&target, Modified)
+                }
+                11 => {
+                    fs::remove_file(folder.path("src/old11.ts")).unwrap();
+                    edit("src/old11.ts", Removed)
+                }
+                _ => {
+                    folder.write(&format!("src/new/{i}.ts"));
+                    edit(&format!("src/new/{i}.ts"), Created)
+                }
+            });
+            folder.write("node_modules/.cache/noise.json");
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut edits = folder.edits_so_far(&batches);
+        println!("{} edits made, {} reported", expected.len(), edits.len());
+        // A batch can end between creating a file and writing to it, which gives two edits.
+        let mut seen = std::collections::HashSet::new();
+        edits.retain(|(name, _)| seen.insert(name.clone()));
+        assert_eq!(edits, expected);
+    }
+}

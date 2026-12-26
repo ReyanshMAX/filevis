@@ -12,7 +12,11 @@ import { useMouseInput } from './input/mouse';
 import { DebugHUD } from './scene/DebugHUD';
 import { labelAt } from './scene/Labels';
 import Scene from './scene/Scene';
+import { startActivity } from './state/activity';
+import { startFollow } from './state/follow';
 import { loadInitial } from './state/navigation';
+import { useOpenKeys } from './state/open-externally';
+import { Activity, LiveToggles } from './ui/Activity';
 import { Detail } from './ui/Detail';
 import { Path } from './ui/Path';
 import { Search } from './ui/Search';
@@ -80,9 +84,12 @@ function selectLabel(e: MouseEvent) {
 export default function App() {
   const stage = useRef<HTMLDivElement>(null);
   useMouseInput(stage);
+  useOpenKeys();
 
   useEffect(() => {
     wireAudio();
+    startFollow();
+    startActivity();
     void loadInitial();
   }, []);
 
@@ -99,7 +106,10 @@ export default function App() {
       </div>
 
       <div className="top">
-        <Path />
+        <div className="here">
+          <Path />
+          <Activity />
+        </div>
         <div className="tools">
           <Search />
           {tauriAdapter && <SourcePicker />}
@@ -116,6 +126,7 @@ export default function App() {
         </p>
         <div>
           {HANDS_ENABLED && <Hands />}
+          <LiveToggles />
           <SoundToggle />
         </div>
       </footer>

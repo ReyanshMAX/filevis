@@ -2,6 +2,7 @@
  * Core journey, driven with real mouse and keyboard input against `npm run dev`.
  * Run with a Playwright page: `await (<this function>)(page)`. Returns a report.
  */
+// prettier-ignore
 async (page) => {
   const out = [];
   const errors = [];

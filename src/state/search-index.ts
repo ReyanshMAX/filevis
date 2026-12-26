@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand';
 import { adapter } from '../adapters';
+import { parentPath } from './paths';
 import type { Level } from './store';
 import { isContainer, metaNumber } from './types';
 import type { Node } from './types';
@@ -111,6 +112,61 @@ export function indexLevel(level: Level): void {
   const folders = add(level);
   if (level.root.node_type !== 'commit') queue.unshift(...folders);
   budget = Math.max(budget, entries.size + EXTRA_PER_OPEN);
+  publish();
+  void walk(run);
+}
+
+/** A folder already read, as it was last listed. */
+export function levelOf(id: string): Level | undefined {
+  return levels.get(id);
+}
+
+export function nodeOf(id: string): Node | undefined {
+  return entries.get(id)?.node;
+}
+
+/**
+ * Read the folders on the way down to `folderId` that the walk has not reached, so an edit
+ * deep in a large tree can be shown. False if it is hidden, gone, or outside the tree.
+ */
+export async function reachFolder(folderId: string): Promise<boolean> {
+  const id = run;
+  const missing: string[] = [];
+  for (let at = folderId; !levels.has(at); at = parentPath(at)) {
+    missing.unshift(at);
+    if (parentPath(at) === at) return false;
+  }
+  for (const next of missing) {
+    const root = levels.get(parentPath(next))?.nodes.find((n) => n.id === next);
+    if (!root) return false;
+    try {
+      const result = await adapter.listChildren(next);
+      if (id !== run) return false;
+      add({ root, ...result });
+    } catch {
+      return false;
+    }
+  }
+  if (missing.length > 0) publish();
+  return true;
+}
+
+function forget(id: string): void {
+  for (const child of levels.get(id)?.nodes ?? []) {
+    if (entries.get(child.id)?.parentId === id) forget(child.id);
+  }
+  levels.delete(id);
+  entries.delete(id);
+}
+
+/** Replace a folder's contents after its files changed. */
+export function updateLevel(level: Level): void {
+  const present = new Set(level.nodes.map((n) => n.id));
+  for (const old of levels.get(level.root.id)?.nodes ?? []) {
+    if (!present.has(old.id)) forget(old.id);
+  }
+  for (const node of level.nodes) entries.set(node.id, { node, parentId: level.root.id });
+  queue.push(...add(level).filter((folder) => !queue.includes(folder)));
   publish();
   void walk(run);
 }
