@@ -294,7 +294,7 @@ and the MediaPipe model stay.
 ### Measured
 | | |
 |---|---|
-| `scripts/hands-check.js`, simulated hands with jitter | 26 of 26; cursor wobble about 1 px; 60 fps |
+| `scripts/hands-check.js`, simulated hands with jitter | 23 of 23; cursor wobble about 1 px; 60 fps |
 | Photo of two hands as the camera picture | both found, skeleton in the right place |
 | Detections per second with hands in view, Chrome | 9 to 23, depending on what else uses the GPU; scene 55 to 60 fps |
 | Production build under the desktop CSP | starts, finds both hands, no outside hosts, no errors |
