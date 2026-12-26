@@ -27,15 +27,14 @@ Size shows how big a file is, or how many items a folder holds. Brightness shows
 
 ## Hands
 
-Turn on **Hands** and Atlas follows your hands through the webcam. The first time, it asks for an open hand and a pinch, to fit the gestures to you.
+Turn on **Hands** and Atlas follows your hands through the webcam. The first time, it asks for an open hand and a fist, to fit the gestures to you.
 
 | Gesture | Action |
 |---|---|
-| Pinch and drag | Turn the scene. It keeps some momentum when you let go |
-| Quick pinch on an item | Open or show it |
-| Point at an item and hold still | Open or show it, once it has charged up |
-| Pinch with both hands, then spread | Open the folder between them |
-| Pinch with both hands, then bring them together | Close the file panel, or go up a level |
+| Close your hand and move it | Turn the scene. It keeps some momentum when you let go |
+| Close your hand on an item, then open it | Open or show it. A circle marks the item first; moving away cancels |
+| Close both hands, then spread | Open the folder between them |
+| Close both hands, then bring them together | Close the file panel, or go up a level |
 
 A small view shows what the camera sees and what was recognised. Everything runs on your computer: the model ships with Atlas, and no picture leaves it.
 
@@ -85,7 +84,7 @@ Limits:
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
-Hand gestures were tested with simulated hands, and hand detection with a photo. They have not been tested with a person at the camera yet.
+Hand gestures were tested with simulated hands, and hand detection with a photo. The first version, based on pinching, was hard to control on a real camera and was replaced. The current one, based on a closed fist, has not been tried by a person yet.
 
 ## Changelog, 21 to 27 December 2026
 

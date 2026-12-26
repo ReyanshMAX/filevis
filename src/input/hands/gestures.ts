@@ -1,10 +1,9 @@
 /**
- * Turns hands into scene commands, the same ones the mouse sends.
+ * Turns hands into scene commands, the same ones the mouse sends. A closed fist holds on.
  *
- * - Pinch and drag: turn the scene. Letting go keeps the momentum.
- * - Quick pinch on a node: select it.
- * - Point at a node and hold still: select it, after it has charged up.
- * - Pinch with both hands, then spread: open the folder between them. Bring them together:
+ * - Close and drag: turn the scene. Letting go keeps the momentum.
+ * - Close on a node and open again: select it. Moving away first cancels.
+ * - Close both hands, then spread: open the folder between them. Bring them together:
  *   go up. On empty space, spreading zooms.
  *
  * `ingest` takes detections at camera rate, `step` runs every drawn frame and smooths
@@ -14,46 +13,66 @@ import { cameraRig } from '../../scene/camera-rig';
 import { nodeEmissive, nodeScales } from '../../scene/instance-overrides';
 import { pickNode } from '../../scene/pick';
 import { useAtlasStore } from '../../state/store';
-import { TRUNCATED_ID, isContainer } from '../../state/types';
+import { isContainer } from '../../state/types';
 import type { Node } from '../../state/types';
 import { commandBus } from '../command-bus';
 import { calibration } from './calibration';
 import { OneEuroFilter } from './one-euro-filter';
 import type { Pose } from './pose';
 
-/** A hand unseen this long is gone. Bridges a few missed detections. */
-const LOST_MS = 250;
+/** A hand unseen this long is gone. Hands blur while they close, and are often missed then. */
+const LOST_MS = 500;
+/** Fists are missed more often than open hands, and losing one drops what it holds. */
+const LOST_CLOSED_MS = 700;
 /** Farther than this between two detections, in image heights, is another hand. */
 const JUMP = 0.45;
+/** Two detections closer than this, in hand sizes, are the same hand seen twice. */
+const SAME_HAND = 0.4;
+/** Detections in a row it takes to believe that a hand closed or opened. */
+const AGREE = 2;
+/** With detections this far apart, waiting for a second one is felt. A clear one is enough. */
+const SLOW_MS = 80;
+const CLEAR = 0.2;
 /** Screen heights moved per image height. The hand never has to reach the image's edge. */
 const REACH = 1.7;
 const CURSOR_TAU_MS = 28;
-/** Aim from this long before the pinch closed: closing it moves the fingers. */
-const AIM_BACK_MS = 120;
-const AIM_SLACK_PX = 34;
-const DRAG_START_PX = 26;
-const TAP_MAX_MS = 700;
+/** Look back at most this far for what a hand aimed at before it began to close. */
+const CLOSING_MS = 500;
+const AIM_SLACK_PX = 55;
+const DRAG_START_PX = 45;
+const TAP_MAX_MS = 1500;
+/** Closing a hand on a scene that turns faster than this, in rad/s, only stops it. */
+const STILL = 0.25;
 const TURN_GAIN = 1.25;
-const POINT_SETTLE_MS = 200;
-const DWELL_MS = 900;
 /** Hand sizes the hands must move apart to open a folder, and at most together to go up. */
 const SPREAD = 1.8;
 /** Hands this close, in hand sizes, are touching. */
-const TOUCHING = 0.9;
+const TOUCHING = 1.1;
+
+interface Aim {
+  at: number;
+  id: string | null;
+  x: number;
+  y: number;
+  curl: number;
+}
 
 export class Hand {
   /** Cursor in viewport pixels. */
   x = 0;
   y = 0;
-  pinching = false;
+  closed = false;
   pose: Pose;
+  /** What it is aimed at now. */
+  aim: string | null = null;
   private targetX = 0;
   private targetY = 0;
   private filterX = new OneEuroFilter(1.4, 5);
   private filterY = new OneEuroFilter(1.4, 5);
-  private filterGap = new OneEuroFilter(5, 4);
-  private pointingSince: number | null = null;
-  private aims: { at: number; id: string | null }[] = [];
+  /** A hand that arrives as a fist holds nothing until it has been open. */
+  private ready = false;
+  private disagreed = 0;
+  private aims: Aim[] = [];
 
   constructor(
     pose: Pose,
@@ -64,13 +83,12 @@ export class Hand {
     this.see(pose, aspect, seenAt);
     this.x = this.targetX;
     this.y = this.targetY;
-    // A hand that arrives closed has not pinched anything yet.
-    this.pinching = false;
   }
 
   see(pose: Pose, aspect: number, at: number): void {
-    const { pinchBelow, releaseAbove, centreY } = calibration();
+    const { closeAbove, openBelow, centreY } = calibration();
     const height = window.innerHeight;
+    const slow = at - this.seenAt > SLOW_MS;
     this.seenAt = at;
     this.pose = { ...pose, size: this.pose.size + 0.15 * (pose.size - this.pose.size) };
     const x = this.filterX.filter(pose.x, at) - aspect / 2;
@@ -79,11 +97,13 @@ export class Hand {
     this.targetX = clamp(window.innerWidth / 2 + x * REACH * height, window.innerWidth);
     this.targetY = clamp((0.5 + y * REACH) * height, height);
 
-    const gap = this.filterGap.filter(pose.gap, at);
-    if (this.pinching) this.pinching = gap < releaseAbove;
-    else this.pinching = gap < pinchBelow && !pose.fist;
-    if (!pose.pointing || this.pinching) this.pointingSince = null;
-    else this.pointingSince ??= at;
+    this.ready ||= pose.curl < openBelow;
+    const changed = this.closed ? pose.curl < openBelow : this.ready && pose.curl > closeAbove;
+    const clear = this.closed ? pose.curl < openBelow - CLEAR : pose.curl > closeAbove + CLEAR;
+    this.disagreed = changed ? this.disagreed + 1 : 0;
+    if (this.disagreed < (slow && clear ? 1 : AGREE)) return;
+    this.closed = !this.closed;
+    this.disagreed = 0;
   }
 
   follow(dt: number): void {
@@ -92,18 +112,23 @@ export class Hand {
     this.y += k * (this.targetY - this.y);
   }
 
-  isPointing(now: number): boolean {
-    return this.pointingSince !== null && now - this.pointingSince > POINT_SETTLE_MS;
+  isLost(now: number): boolean {
+    return now - this.seenAt >= (this.closed ? LOST_CLOSED_MS : LOST_MS);
   }
 
-  aimAt(id: string | null, now: number): void {
-    this.aims.push({ at: now, id });
-    while (this.aims.length > 1 && this.aims[1].at < now - AIM_BACK_MS) this.aims.shift();
+  takeAim(now: number): void {
+    this.aim = pickNode(this.x, this.y, AIM_SLACK_PX, { keep: this.aim })?.id ?? null;
+    this.aims.push({ at: now, id: this.aim, x: this.x, y: this.y, curl: this.pose.curl });
+    while (this.aims[0].at < now - CLOSING_MS) this.aims.shift();
   }
 
-  /** What it was aimed at just before now. */
-  aimedAt(): string | null {
-    return this.aims[0]?.id ?? null;
+  /** What it was aimed at when it began to close. Closing nudges the hand off small targets. */
+  aimBeforeClosing(): string | null {
+    const flattest = Math.min(...this.aims.map((aim) => aim.curl));
+    const before = [...this.aims].reverse().find((aim) => aim.curl <= flattest + 0.12);
+    // A hand that has travelled since then meant where it is now.
+    const nudged = before && Math.hypot(before.x - this.x, before.y - this.y) < DRAG_START_PX;
+    return nudged ? before.id : this.aim;
   }
 }
 
@@ -121,27 +146,33 @@ type Mode =
       zoomed: number;
       progress: number;
     }
-  /** Something was triggered. Nothing more until every pinch is let go. */
+  /** Something was triggered. Nothing more until every hand has opened. */
   | { name: 'spent' };
 
 let hands: Hand[] = [];
 let mode: Mode = { name: 'idle' };
 let hovered: string | null = null;
-let dwell: { id: string; since: number; spent: boolean } | null = null;
+/** The hand that aims. */
+let lead: Hand | null = null;
 let charged: string | null = null;
 
 /** For the on-screen display. Read once per frame, never kept. */
 export const view = {
   hands: [] as readonly Hand[],
   label: 'No hands',
-  /** 0 to 1 towards selecting by pointing. */
-  dwell: 0,
-  /** -1 (go up) to 1 (open) while both hands pinch, otherwise null. */
+  /** The node a hand is aimed at or holding. */
+  target: null as { node: Node; held: boolean } | null,
+  /** -1 (go up) to 1 (open) while both hands are closed, otherwise null. */
   spread: null as number | null,
 };
 
-export function ingest(poses: Pose[], aspect: number, at: number): void {
-  hands = hands.filter((hand) => at - hand.seenAt < LOST_MS);
+export function ingest(seen: Pose[], aspect: number, at: number): void {
+  hands = hands.filter((hand) => !hand.isLost(at));
+  const poses = seen.filter((pose, i) =>
+    seen
+      .slice(0, i)
+      .every((other) => Math.hypot(pose.x - other.x, pose.y - other.y) > SAME_HAND * other.size)
+  );
   // Match by position. The model's own left and right swap now and then.
   const pairs = poses.flatMap((pose) =>
     hands.map((hand) => ({
@@ -163,10 +194,16 @@ export function ingest(poses: Pose[], aspect: number, at: number): void {
 }
 
 function setHovered(id: string | null): void {
-  // The mouse shares this state, so only speak up about a change of our own.
-  if (id === hovered) return;
+  // The mouse shares this state: only clear what a hand has set.
+  const same = id === null ? hovered === null : id === useAtlasStore.getState().hoveredId;
   hovered = id;
-  commandBus.emit({ type: 'hover', nodeId: id });
+  if (!same) commandBus.emit({ type: 'hover', nodeId: id });
+}
+
+function nodeById(id: string | null): Node | null {
+  if (!id) return null;
+  const { currentRoot, currentNodes } = useAtlasStore.getState();
+  return currentRoot?.id === id ? currentRoot : (currentNodes.find((n) => n.id === id) ?? null);
 }
 
 /** Make a node swell and brighten as it is about to open. Transitions carry on from there. */
@@ -185,8 +222,10 @@ function charge(id: string | null, amount: number): void {
   nodeEmissive.set(id, 1 + 1.6 * amount);
 }
 
-function select(id: string): void {
-  commandBus.emit({ type: 'select', nodeId: id });
+/** Opening a folder carries on from the charge. Everything else leaves the node as it was. */
+function select(node: Node): void {
+  if (!isContainer(node) || node.id === useAtlasStore.getState().currentRoot?.id) charge(null, 0);
+  commandBus.emit({ type: 'select', nodeId: node.id });
 }
 
 function gapBetween([a, b]: [Hand, Hand]): number {
@@ -202,7 +241,9 @@ function startTwoHands(pair: [Hand, Hand]): void {
     hands: pair,
     startGap: gapBetween(pair),
     size: (a.pose.size + b.pose.size) / 2,
-    target: pickNode((a.x + b.x) / 2, (a.y + b.y) / 2, 0.22 * window.innerHeight, canOpen),
+    target: pickNode((a.x + b.x) / 2, (a.y + b.y) / 2, 0.22 * window.innerHeight, {
+      accept: canOpen,
+    }),
     zoomed: 0,
     progress: 0,
   };
@@ -225,7 +266,7 @@ function stepTwoHands(two: Extract<Mode, { name: 'two' }>): void {
 
   if (progress >= 1 && two.target) {
     endTwoHands(two, true);
-    select(two.target.id);
+    select(two.target);
   } else if (progress <= -1) {
     endTwoHands(two, true);
     commandBus.emit({ type: 'back' });
@@ -241,79 +282,71 @@ function endTwoHands(two: Extract<Mode, { name: 'two' }>, triggered: boolean): v
   mode = { name: 'spent' };
 }
 
-function stepPointing(now: number): void {
-  for (const hand of hands) hand.aimAt(pickNode(hand.x, hand.y, AIM_SLACK_PX)?.id ?? null, now);
-  const pointer = hands.find((hand) => hand.isPointing(now));
-  const id = (pointer ?? hands[0])?.aimedAt() ?? null;
-  setHovered(id);
-
-  // Pointing at the centre is too easy to do by accident for it to go up a level.
-  const target =
-    pointer && id && id !== useAtlasStore.getState().currentRoot?.id && id !== TRUNCATED_ID
-      ? id
-      : null;
-  if (!target) dwell = null;
-  else if (dwell?.id !== target) dwell = { id: target, since: now, spent: false };
-  const amount = dwell && !dwell.spent ? Math.min(1, (now - dwell.since) / DWELL_MS) : 0;
-  view.dwell = amount;
-  charge(amount > 0 && target ? target : null, amount);
-  if (amount === 1 && dwell) {
-    dwell.spent = true;
-    view.dwell = 0;
-    const node = useAtlasStore.getState().levelNodes.find((n) => n.id === target);
-    if (node && !isContainer(node)) charge(null, 0);
-    select(dwell.id);
-  }
+/** The raised hand aims, not one resting lower down. Close calls stay with the same hand. */
+function chooseLead(): Hand | null {
+  const height = (hand: Hand) => hand.pose.y - (hand === lead ? 0.15 : 0);
+  return hands.reduce<Hand | null>((a, b) => (a && height(a) <= height(b) ? a : b), null);
 }
 
 export function step(now: number, dt: number): void {
-  hands = hands.filter((hand) => now - hand.seenAt < LOST_MS);
+  hands = hands.filter((hand) => !hand.isLost(now));
   for (const hand of hands) hand.follow(dt);
-  const pinching = hands.filter((hand) => hand.pinching);
-  view.dwell = 0;
+  const closed = hands.filter((hand) => hand.closed);
 
-  if (mode.name === 'spent' && pinching.length === 0) mode = { name: 'idle' };
-  if (pinching.length === 2 && mode.name !== 'two' && mode.name !== 'spent') {
-    dwell = null;
-    startTwoHands([pinching[0], pinching[1]]);
+  if (mode.name === 'spent' && closed.length === 0) mode = { name: 'idle' };
+  if (closed.length === 2 && mode.name !== 'two' && mode.name !== 'spent') {
+    charge(null, 0);
+    startTwoHands([closed[0], closed[1]]);
   }
 
   switch (mode.name) {
     case 'two':
-      if (mode.hands.every((hand) => pinching.includes(hand))) stepTwoHands(mode);
+      if (mode.hands.every((hand) => closed.includes(hand))) stepTwoHands(mode);
       else endTwoHands(mode, false);
       break;
 
-    case 'idle':
-      if (pinching.length === 1) {
-        const [hand] = pinching;
-        mode = { name: 'press', hand, at: now, x: hand.x, y: hand.y, target: hand.aimedAt() };
-        dwell = null;
-        charge(null, 0);
+    case 'idle': {
+      const [hand] = closed;
+      if (hand) {
+        const { velocity } = cameraRig;
+        const still = Math.hypot(velocity.x, velocity.y) < STILL;
+        const target = still ? hand.aimBeforeClosing() : null;
+        mode = { name: 'press', hand, at: now, x: hand.x, y: hand.y, target };
+        lead = hand;
+        setHovered(target);
         commandBus.emit({ type: 'grab' });
       } else {
-        stepPointing(now);
+        for (const open of hands) open.takeAim(now);
+        lead = chooseLead();
+        setHovered(lead?.aim ?? null);
       }
       break;
+    }
 
     case 'press': {
-      const { hand, target } = mode;
-      if (!pinching.includes(hand)) {
+      const { hand } = mode;
+      const held = now - mode.at;
+      const target = held < TAP_MAX_MS ? nodeById(mode.target) : null;
+      if (!closed.includes(hand)) {
         commandBus.emit({ type: 'release' });
-        // A hand that left the picture has not let go of anything.
-        const tapped = hands.includes(hand) && now - mode.at < TAP_MAX_MS;
         mode = { name: 'idle' };
-        if (tapped && target) select(target);
+        // A hand that left the picture has not let go of anything.
+        if (target && hands.includes(hand)) select(target);
+        else charge(null, 0);
       } else if (Math.hypot(hand.x - mode.x, hand.y - mode.y) > DRAG_START_PX) {
         mode = { name: 'turn', hand, x: hand.x, y: hand.y };
+        charge(null, 0);
         setHovered(null);
+      } else {
+        setHovered(target?.id ?? null);
+        charge(target?.id ?? null, 0.6 * Math.min(1, held / 150));
       }
       break;
     }
 
     case 'turn': {
       const { hand } = mode;
-      if (!pinching.includes(hand)) {
+      if (!closed.includes(hand)) {
         commandBus.emit({ type: 'release' });
         mode = { name: 'idle' };
         break;
@@ -328,20 +361,25 @@ export function step(now: number, dt: number): void {
       break;
     }
   }
-  report(now);
+  report();
 }
 
-function report(now: number): void {
+function report(): void {
   view.hands = hands;
   view.spread = mode.name === 'two' ? Math.max(-1, Math.min(1, mode.progress)) : null;
+  const node = mode.name === 'two' ? mode.target : nodeById(hovered);
+  view.target = node && { node, held: mode.name !== 'idle' };
+  const isCentre = node?.id === useAtlasStore.getState().currentRoot?.id;
   if (mode.name === 'two') {
     if (mode.progress < -0.15) view.label = 'Closing';
-    else view.label = mode.target ? `Spread to open ${mode.target.label}` : 'Zooming';
+    else view.label = node ? `Spread to open ${node.label}` : 'Zooming';
   } else if (mode.name === 'turn') view.label = 'Turning';
-  else if (mode.name === 'press') view.label = 'Pinch';
-  else if (hands.length === 0) view.label = 'No hands';
-  else if (hands.some((hand) => hand.isPointing(now))) view.label = 'Pointing';
-  else view.label = 'Ready';
+  else if (mode.name === 'press') {
+    if (!node) view.label = 'Holding';
+    else view.label = isCentre ? 'Let go to go up' : `Let go to open ${node.label}`;
+  } else if (hands.length === 0) view.label = 'No hands';
+  else if (!node) view.label = 'Ready';
+  else view.label = isCentre ? 'Close your hand to go up' : `Close your hand on ${node.label}`;
 }
 
 /** Let go of everything, for when tracking stops or calibration takes over. */
@@ -352,10 +390,10 @@ export function reset(): void {
   if (cameraRig.held) commandBus.emit({ type: 'release' });
   setHovered(null);
   mode = { name: 'idle' };
-  dwell = null;
+  lead = null;
   hands = [];
   view.hands = hands;
   view.spread = null;
-  view.dwell = 0;
+  view.target = null;
   view.label = 'No hands';
 }

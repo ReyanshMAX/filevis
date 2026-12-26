@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { calibration } from '../input/hands/calibration';
 import { view } from '../input/hands/gestures';
 import {
   calibrator,
@@ -10,6 +11,7 @@ import {
 } from '../input/hands/tracker';
 import type { HandSample } from '../input/hands/types';
 import { isTyping } from '../input/is-typing';
+import { spotOf } from '../scene/pick';
 
 const WIDTH = 176;
 const HEIGHT = 132;
@@ -77,24 +79,38 @@ export function Hands() {
   ) : null;
 }
 
-/** A ring at each hand: it closes on a pinch and fills up while pointing or spreading. */
+/**
+ * A ring at each hand that shrinks as the hand closes and fills up while spreading, and a
+ * circle around the node that closing the hand would take.
+ */
 function Cursors() {
   const rings = useRef<(SVGGElement | null)[]>([]);
   const tie = useRef<SVGLineElement>(null);
+  const aim = useRef<SVGCircleElement>(null);
   const calibrating = useHands((s) => s.calibrating !== null);
 
   useFrameLoop(() => {
-    const { hands, spread, dwell } = view;
+    const { hands, spread, target } = view;
+    const { closeAbove } = calibration();
     rings.current.forEach((ring, i) => {
       if (!ring) return;
       const hand = hands[i];
       ring.style.display = hand ? '' : 'none';
       if (!hand) return;
       ring.setAttribute('transform', `translate(${hand.x.toFixed(1)} ${hand.y.toFixed(1)})`);
-      ring.classList.toggle('pinching', hand.pinching);
-      const filled = spread !== null ? Math.abs(spread) : i === 0 || hands.length === 1 ? dwell : 0;
-      ring.lastElementChild?.setAttribute('stroke-dasharray', `${filled} 1`);
+      ring.classList.toggle('closed', hand.closed);
+      const grip = hand.closed ? 1 : Math.min(1, hand.pose.curl / closeAbove);
+      ring.firstElementChild?.setAttribute('r', (22 - 13 * grip).toFixed(1));
+      ring.lastElementChild?.setAttribute('stroke-dasharray', `${Math.abs(spread ?? 0)} 1`);
     });
+    const spot = target && spotOf(target.node);
+    if (aim.current) {
+      aim.current.style.display = spot ? '' : 'none';
+      aim.current.classList.toggle('held', target?.held ?? false);
+      aim.current.setAttribute('cx', (spot?.x ?? 0).toFixed(1));
+      aim.current.setAttribute('cy', (spot?.y ?? 0).toFixed(1));
+      aim.current.setAttribute('r', ((spot?.radius ?? 0) + (target?.held ? 7 : 13)).toFixed(1));
+    }
     const line = tie.current;
     if (!line) return;
     const tied = spread !== null && hands.length === 2;
@@ -109,12 +125,13 @@ function Cursors() {
   if (calibrating) return null;
   return (
     <svg className="cursors" aria-hidden="true">
-      <line ref={tie} />
+      <circle ref={aim} className="aim" style={{ display: 'none' }} />
+      <line ref={tie} style={{ display: 'none' }} />
       {[0, 1].map((i) => (
         <g key={i} ref={(el) => void (rings.current[i] = el)} style={{ display: 'none' }}>
-          <circle className="ring" r={17} />
+          <circle className="ring" r={22} />
           <circle className="dot" r={2.5} />
-          <circle className="fill" r={23} pathLength={1} transform="rotate(-90)" />
+          <circle className="fill" r={28} pathLength={1} transform="rotate(-90)" />
         </g>
       ))}
     </svg>
@@ -130,11 +147,6 @@ function drawHand(g: CanvasRenderingContext2D, { landmarks }: HandSample): void 
     for (const i of bone.slice(1)) g.lineTo(x(i), y(i));
   }
   g.stroke();
-  for (const i of [4, 8]) {
-    g.beginPath();
-    g.arc(x(i), y(i), 3, 0, 7);
-    g.fill();
-  }
 }
 
 /** What the camera sees, what was made of it, and what the hands can do. */
@@ -170,7 +182,6 @@ function Display() {
     g.drawImage(video, -WIDTH, 0, WIDTH, HEIGHT);
     g.restore();
     g.strokeStyle = '#4cdfe9';
-    g.fillStyle = '#ffe066';
     g.lineWidth = 1.5;
     g.lineJoin = 'round';
     for (const hand of hands) drawHand(g, hand);
@@ -181,7 +192,7 @@ function Display() {
       <canvas ref={canvas} width={WIDTH} height={HEIGHT} />
       {step ? (
         <div>
-          <h2>{step === 'open' ? 'Hold up one open hand' : 'Now pinch thumb and index finger'}</h2>
+          <h2>{step === 'open' ? 'Hold up one open hand' : 'Now make a fist'}</h2>
           <progress ref={bar} max={1} />
           <p>Hold it until the bar is full. This fits the gestures to your hand.</p>
           <button onClick={endCalibration}>Skip</button>
@@ -191,9 +202,9 @@ function Display() {
           <h2 ref={label} />
           <p ref={facts} />
           <ul>
-            <li>Pinch and drag to turn</li>
-            <li>Tap a pinch, or point, to select</li>
-            <li>Pinch both hands and spread to open, close to go up</li>
+            <li>Close your hand on an item, then open it, to select</li>
+            <li>Close your hand and move it to turn</li>
+            <li>Close both hands, then spread to open or join to go up</li>
           </ul>
           <button onClick={startCalibration}>Calibrate</button>
         </div>

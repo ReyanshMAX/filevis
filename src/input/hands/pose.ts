@@ -2,54 +2,59 @@
 import type { HandSample, Point } from './types';
 
 const WRIST = 0;
-const THUMB_TIP = 4;
-const INDEX = { knuckle: 5, tip: 8 };
-const MIDDLE = { knuckle: 9, tip: 12 };
-const RING = { knuckle: 13, tip: 16 };
-const PINKY = { knuckle: 17, tip: 20 };
+const MIDDLE_KNUCKLE = 9;
+/** Index, middle, ring and little finger. Each has its joint one point on and its tip three on. */
+const KNUCKLES = [5, 9, 13, 17];
 
 export interface Pose {
-  /** Between thumb and index tips, where a pinch takes hold. Mirrored; both axes in image heights. */
+  /** Middle of the palm, which stays put while the fingers close. Mirrored; in image heights. */
   x: number;
   y: number;
   /** Size of the hand in the image, in image heights. */
   size: number;
-  /** Gap between thumb and index tips, in palm widths. Does not depend on the distance to the camera. */
-  gap: number;
-  /** Curled into a fist, where the fingertips meet without a pinch. */
-  fist: boolean;
-  /** Index finger out, the others curled. */
-  pointing: boolean;
-  /** All fingers out. */
-  open: boolean;
-  confidence: number;
+  /** 0 for an open hand, 1 for a fist. The thumb does not count. */
+  curl: number;
 }
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-/** How far a finger reaches from the wrist: about 1.8 when straight, 1 when curled. */
-function reach(p: Point[], finger: { knuckle: number; tip: number }): number {
-  return distance(p[WRIST], p[finger.tip]) / distance(p[WRIST], p[finger.knuckle]);
+/** Degrees the finger turns at its first joint. */
+function bend(knuckle: Point, joint: Point, tip: Point): number {
+  const [ax, ay, az] = [joint.x - knuckle.x, joint.y - knuckle.y, joint.z - knuckle.z];
+  const [bx, by, bz] = [tip.x - joint.x, tip.y - joint.y, tip.z - joint.z];
+  const cos = (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz));
+  return (Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI;
 }
 
-export function readPose({ landmarks, world, confidence }: HandSample, aspect: number): Pose {
+/**
+ * Measured on photos: a loosely open finger bends about 35 degrees and reaches 1.6 times as far
+ * from the wrist as its knuckle. A curled one bends about 107 and reaches 0.9 times as far.
+ */
+function fingerCurl(p: Point[], knuckle: number): number {
+  const reach = distance(p[WRIST], p[knuckle + 3]) / distance(p[WRIST], p[knuckle]);
+  const turned = bend(p[knuckle], p[knuckle + 1], p[knuckle + 3]);
+  return (clamp01((1.6 - reach) / 0.65) + clamp01((turned - 35) / 65)) / 2;
+}
+
+export function readPose({ landmarks, world }: HandSample, aspect: number): Pose {
   const flat = (a: number, b: number) =>
     Math.hypot((landmarks[a].x - landmarks[b].x) * aspect, landmarks[a].y - landmarks[b].y);
-  const index = reach(world, INDEX);
-  const others = [MIDDLE, RING, PINKY].map((finger) => reach(world, finger));
+  const palm = [WRIST, ...KNUCKLES].map((i) => landmarks[i]);
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+  const curls = KNUCKLES.map((knuckle) => fingerCurl(world, knuckle));
+  const [index] = curls;
+  curls.sort((a, b) => a - b);
   return {
-    x: (1 - (landmarks[THUMB_TIP].x + landmarks[INDEX.tip].x) / 2) * aspect,
-    y: (landmarks[THUMB_TIP].y + landmarks[INDEX.tip].y) / 2,
+    x: (1 - mean(palm.map((p) => p.x))) * aspect,
+    y: mean(palm.map((p) => p.y)),
     // Whichever is seen less edge-on.
-    size: Math.max(flat(WRIST, MIDDLE.knuckle), 1.15 * flat(INDEX.knuckle, PINKY.knuckle)),
-    gap:
-      distance(world[THUMB_TIP], world[INDEX.tip]) /
-      distance(world[INDEX.knuckle], world[PINKY.knuckle]),
-    fist: index < 1.1,
-    pointing: index > 1.5 && others[0] < 1.35 && others[1] < 1.35,
-    open: index > 1.5 && others.every((r) => r > 1.45),
-    confidence,
+    size: Math.max(flat(WRIST, MIDDLE_KNUCKLE), 1.15 * flat(KNUCKLES[0], KNUCKLES[3])),
+    // The middle two of four, so one finger seen wrongly changes little. But a straight index
+    // finger is pointing, not a fist.
+    curl: Math.min((curls[1] + curls[2]) / 2, index + 0.25),
   };
 }

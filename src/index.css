@@ -487,8 +487,14 @@ footer div {
   stroke-width: 1.5;
 }
 
-.cursors .ring {
-  transition: r 90ms;
+.cursors .aim {
+  opacity: 0.7;
+}
+
+.cursors .aim.held {
+  stroke: var(--amber);
+  stroke-width: 2.5;
+  opacity: 1;
 }
 
 .cursors .dot {
@@ -501,8 +507,7 @@ footer div {
   stroke-width: 3;
 }
 
-.cursors .pinching .ring {
-  r: 8px;
+.cursors .closed .ring {
   stroke: var(--amber);
   stroke-width: 3;
 }

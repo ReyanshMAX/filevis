@@ -303,3 +303,32 @@ and the MediaPipe model stay.
 ### Known gaps
 - Nobody has used it at a camera yet. Real hands, light, and the camera prompt in WebView2 are untested.
 - With a second Atlas open on the same GPU, detections fall below 10 per second.
+
+## Revival — Fists instead of pinches (2026-12-25)
+
+First use by a person at a real camera: pinches were recognised badly, and selecting was unreliable.
+
+### Decisions
+- **A closed fist is the only grab**, at the user's request. `pose.ts` gives each finger a curl from how far it
+  bends and how far it reaches, and takes the middle two of four. Photos: loosely open fingers read 0 to 0.2,
+  curled ones near 1. A straight index finger is pointing, never a fist.
+- **Selecting has one way**: close on a node, open again. Pointing and waiting is gone. It opened things nobody
+  asked for, and a closing hand passes through it.
+- The cursor follows the palm, not the fingertips, which moved as the hand closed.
+- The target is what was aimed at before the hand began to close. It holds on against neighbours, names count,
+  and a circle marks it. It is amber while held.
+- The centre must be hit exactly, because hands rest there and it goes up a level.
+- Closing on a spinning scene only stops it. A hand that arrives as a fist holds nothing until it opens.
+- Hands may be missed for 0.5 s, fists for 0.7 s. One odd detection changes nothing unless it is clear and
+  detections are slow.
+
+### Measured
+| | |
+|---|---|
+| `scripts/hands-check.js`, simulated hands with jitter | 34 of 34; 60 fps; 29 detections per second |
+| Photos of open and pointing hands as the camera picture | never read as closed |
+| Photo of two hands, detections per second | 15 to 29; drawing the scene less often did not reliably help |
+| `journey.js` | 24 of 24 |
+
+### Known gaps
+- No photo or person making a real fist has been through this version. Only curled fingers in the pointing photo.

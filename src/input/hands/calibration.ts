@@ -1,22 +1,22 @@
 /**
- * Fits the pinch to the user's hand and the reach to where they hold it. Takes about five
- * seconds: an open hand, then a pinch.
+ * Fits the grip to the user's hand and the reach to where they hold it. Takes about five
+ * seconds: an open hand, then a fist.
  */
 import type { Pose } from './pose';
 
 export interface Calibration {
-  /** A pinch starts below this gap and ends above the other one, so it cannot flicker. */
-  pinchBelow: number;
-  releaseAbove: number;
+  /** A hand closes above this curl and opens below the other one, so it cannot flicker. */
+  closeAbove: number;
+  openBelow: number;
   /** Height in the image that means the middle of the screen. */
   centreY: number;
 }
 
-const DEFAULT: Calibration = { pinchBelow: 0.38, releaseAbove: 0.62, centreY: 0.55 };
+const DEFAULT: Calibration = { closeAbove: 0.6, openBelow: 0.4, centreY: 0.6 };
 const SAVED_KEY = 'atlas:hand-calibration';
 const HOLD_MS = 1500;
 
-export type CalibrationStep = 'open' | 'pinch';
+export type CalibrationStep = 'open' | 'fist';
 
 const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
@@ -24,7 +24,7 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.le
 function load(): Calibration | null {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '') as Partial<Calibration>;
-    const values = [saved.pinchBelow, saved.releaseAbove, saved.centreY];
+    const values = [saved.closeAbove, saved.openBelow, saved.centreY];
     return values.every((v) => typeof v === 'number' && Number.isFinite(v))
       ? (saved as Calibration)
       : null;
@@ -51,39 +51,40 @@ export class Calibrator {
   done = false;
   private heldMs = 0;
   private lastAt = 0;
-  private gaps: number[] = [];
+  private curls: number[] = [];
   private heights: number[] = [];
-  private openGap = 0;
+  private openCurl = 0;
 
   add(pose: Pose, at: number): void {
     const dt = Math.min(100, at - this.lastAt);
     this.lastAt = at;
-    const holding = this.step === 'open' ? pose.open : !pose.fist && pose.gap < 0.6 * this.openGap;
+    const holding = this.step === 'open' ? pose.curl < 0.35 : pose.curl > this.openCurl + 0.4;
     if (!holding) {
       // Forgive a bad frame, but not a hand that has moved on.
       this.heldMs = Math.max(0, this.heldMs - 2 * dt);
     } else {
       this.heldMs += dt;
-      this.gaps.push(pose.gap);
+      this.curls.push(pose.curl);
       this.heights.push(pose.y);
     }
     this.progress = this.heldMs / HOLD_MS;
     if (this.heldMs < HOLD_MS) return;
 
-    const gap = median(this.gaps);
+    const curl = median(this.curls);
     if (this.step === 'open') {
-      this.openGap = gap;
-      this.step = 'pinch';
+      this.openCurl = curl;
+      this.step = 'fist';
     } else {
+      const range = curl - this.openCurl;
       saved = {
-        pinchBelow: clamp(gap + 0.2 * (this.openGap - gap), 0.25, 0.55),
-        releaseAbove: clamp(gap + 0.4 * (this.openGap - gap), 0.42, 0.85),
-        centreY: clamp(median(this.heights), 0.4, 0.65),
+        closeAbove: this.openCurl + 0.6 * range,
+        openBelow: this.openCurl + 0.38 * range,
+        centreY: clamp(median(this.heights), 0.4, 0.7),
       };
       localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
       this.done = true;
     }
     this.heldMs = this.progress = 0;
-    this.gaps = [];
+    this.curls = [];
   }
 }
