@@ -262,6 +262,8 @@ moved ahead of hand tracking.
 | `scripts/demo-check.js`, local production build | 9 of 9 |
 | Packaged app | 5 of 5: watches, shows a real edit, follows it, no console errors. Installer 3.1 MB |
 
+The installer was run on the development laptop. The installed app opened the home folder and this repository.
+
 ### Known gaps
 - Renaming, moving or recycling a whole folder reports nothing for the files inside.
 - Not tested with a long real agent session, on macOS or Linux, or with a screen reader.
