@@ -85,7 +85,7 @@ Limits:
 - Git history follows parent commits, so most levels hold one or two nodes.
 - macOS and Linux are untested.
 
-Hand gestures were tested with simulated hands, and hand detection with a photo. The first version, based on pinching, was hard to control on a real camera and was replaced. The current one, based on a closed fist, works much better for its first user. Opening a file in its app by hand is newer and has only been tested with simulated hands.
+Hand gestures were tested with simulated hands, and hand detection with a photo. The first version, based on pinching, was hard to control on a real camera and was replaced. The current one, based on a closed fist, works much better for its first user. The same person has opened files in their apps by hand.
 
 ## Changelog, 21 to 27 December 2026
 

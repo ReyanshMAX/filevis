@@ -356,3 +356,16 @@ The user, after trying fists at a real camera: "much better". Asked for a way to
 
 ### Known gaps
 - No real app has been opened by a real hand yet. The backend command behind it was checked before.
+
+## Revival — Demo updated (2026-12-27)
+
+The user confirmed that opening a file by hand works in the installed app. `main` (`98d37ad`) is pushed and
+deployed to https://atlas-files-omega.vercel.app from a clean export, by CLI.
+
+| Live link, signed out | |
+|---|---|
+| `scripts/demo-check.js` | 9 of 9, first labels after 1.8 s, no outside hosts |
+| Hands, with a photo of two hands as the camera picture | both found, about 20 detections per second, no errors |
+| Key or personal strings in the bundle | none |
+
+Not checked on the live link: a real webcam and its permission prompt.
