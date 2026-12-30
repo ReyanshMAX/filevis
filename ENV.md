@@ -11,7 +11,7 @@ Local dev environment, configuration, OS-level notes.
 - **Tauri prerequisites** per OS (see https://tauri.app/start/prerequisites/):
   - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
   - **Windows**: MSVC build tools (Visual Studio Build Tools), WebView2 runtime (Win11 has it built-in).
-  - **Linux**: `webkit2gtk-4.1`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`.
+  - **Linux** (development and checks only, no installer is built): `webkit2gtk-4.1`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`.
 
 ---
 
@@ -76,14 +76,13 @@ async-trait = "0.1"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "identifier": "com.atlas.app",
-    "icon": ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
+    "targets": "nsis",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }
 ```
@@ -91,7 +90,7 @@ async-trait = "0.1"
 **CSP notes:**
 
 - `'wasm-unsafe-eval'` required for MediaPipe WASM execution.
-- `cdn.jsdelivr.net` + `storage.googleapis.com` required for MediaPipe's hosted model file and WASM loader. Alternative: download the model + WASM and bundle locally; revisit if offline-first is a requirement.
+- No outside hosts. The MediaPipe model and WASM are bundled.
 
 ---
 
@@ -152,7 +151,9 @@ cargo fmt
 
 ## Environment variables
 
-None required for v1 (no external APIs). Adapters that need creds in the future (e.g. Supabase, GitHub API for git adapter on remote repos) should load via `dotenv` on the Rust side, never embedded in the JS bundle.
+None required (no external APIs). `ATLAS_ROOT` sets the folder that opens in place of the home folder.
+
+Adapters that need creds in the future (e.g. Supabase, GitHub API for git adapter on remote repos) should load via `dotenv` on the Rust side, never embedded in the JS bundle.
 
 When that day comes:
 
@@ -181,17 +182,15 @@ npm run tauri build
 
 Produces:
 
-- **macOS**: `src-tauri/target/release/bundle/macos/Atlas.app` and `.dmg`
-- **Windows**: `Atlas.exe` and `.msi`
-- **Linux**: `.AppImage` and `.deb`
+- **Windows**: an NSIS installer in `src-tauri/target/release/bundle/nsis`
 
-Bundle size target: <15MB compressed (Tauri + frontend bundle + MediaPipe WASM loader — model is fetched at runtime).
+Other systems need their bundle type added to `targets` in `tauri.conf.json`. Neither macOS nor Linux bundles have been tried.
 
 ---
 
 ## Gotchas
 
-1. **MediaPipe model loading** requires CSP to allow `cdn.jsdelivr.net` and `storage.googleapis.com`. If you tighten CSP later, bundle the model locally.
+1. **MediaPipe model loading**: the model and WASM are bundled, so the CSP names no outside hosts. Keep it that way.
 2. **Tauri command return types** must be `Result<T, String>` because non-string error types serialize awkwardly. Use `.map_err(|e| e.to_string())` at the boundary.
 3. **Webcam in dev**: `npm run tauri dev` opens the Tauri window with webcam permission flow. `npm run dev` (Vite-only browser preview) won't have native permission handling and may behave differently; prefer `tauri dev` once Phase 7 starts.
 4. **InstancedMesh size**: pre-allocate a generous buffer (e.g. 512) at Phase 3. Resizing requires teardown/recreate which causes a frame skip.

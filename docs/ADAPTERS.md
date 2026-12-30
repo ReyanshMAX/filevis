@@ -1,6 +1,8 @@
 # ADAPTERS.md
 
-Data adapters convert external data sources into a uniform `{nodes, edges}` shape that the rest of the engine consumes. Filesystem adapter is the v1 implementation. Future adapters plug in by implementing the same trait.
+Data adapters convert external data sources into a uniform list of nodes that the rest of the engine consumes. Filesystem and git are implemented. Future adapters plug in by implementing the same trait.
+
+> Written as a plan before the code. On 30 December 2026 the trait, result and command list were corrected against the code. The other samples and numbers are the original plan and can differ from the source.
 
 ---
 
@@ -54,7 +56,7 @@ pub enum EdgeType {
 }
 ```
 
-v1 renders only `Contains` edges. `DependsOn` / `References` may be computed but are hidden, surfaced as badge counts on nodes.
+Edges are not implemented. The engine draws a line from the open node to each of its children.
 
 ### Result envelope
 
@@ -62,7 +64,7 @@ v1 renders only `Contains` edges. `DependsOn` / `References` may be computed but
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AdapterResult {
     pub nodes: Vec<Node>,
-    pub edges: Vec<Edge>,
+    pub total: usize,                     // more than `nodes` when the listing was cut short
 }
 ```
 
@@ -71,23 +73,21 @@ pub struct AdapterResult {
 ## Adapter trait
 
 ```rust
-use async_trait::async_trait;
-use anyhow::Result;
-
-#[async_trait]
+/// Methods are blocking. `ipc.rs` runs them on the blocking thread pool.
 pub trait Adapter: Send + Sync {
-    /// Display name for UI ("filesystem", "git", etc.)
-    fn name(&self) -> &'static str;
-
-    /// The starting node — typically the root of the data source.
-    /// For filesystem, the path the user passed at launch.
-    async fn root(&self) -> Result<Node>;
+    /// Also used to check an adapter before it becomes the active one.
+    fn root(&self) -> Result<Node>;
 
     /// Direct children of a node. Lazy: returns at most one level.
-    async fn list_children(&self, parent_id: &str) -> Result<AdapterResult>;
+    fn list_children(&self, parent_id: &str) -> Result<AdapterResult>;
 
-    /// Single node lookup by id. Used when the cache misses on a known id.
-    async fn get_node(&self, id: &str) -> Result<Node>;
+    fn get_node(&self, id: &str) -> Result<Node>;
+
+    /// Content for the file panel.
+    fn preview(&self, id: &str) -> Result<NodePreview>;
+
+    /// Where the node is on disk, for opening it in another program.
+    fn local_path(&self, id: &str) -> Result<PathBuf>;
 }
 ```
 
@@ -131,7 +131,9 @@ async fn set_adapter(
 ) -> Result<(), String>;
 ```
 
-The `AdapterRegistry` holds the currently-active adapter behind a `Mutex` (or `tokio::sync::RwLock`). `set_adapter` swaps it out. Frontend wrappers in `src/adapters/<name>.ts` call `invoke()` with typed responses.
+Also there: `adapter_preview`, `open_in_app` and `reveal_in_folder`. `watch.rs` has `watch_start` and `watch_stop`, and `diff.rs` has `diff_file` and `diff_counts`, which compare files with git.
+
+The `AdapterRegistry` holds the currently-active adapter behind a `tokio::sync::RwLock`. `set_adapter` swaps it out. In the frontend, `src/adapters/tauri-adapter.ts` calls `invoke()` for every adapter, and `sample-adapter.ts` stands in for it in a browser.
 
 ---
 
@@ -225,14 +227,19 @@ async fn root(&self) -> Result<Node> {
 
 ---
 
-## Future adapters (skeletons, not v1)
+## Git adapter
 
-### Git adapter
+`src-tauri/src/adapters/git.rs`. The plan was:
+
 - Uses `git2` crate.
 - Root = repo HEAD; children of a commit = its parent commits (so navigation = walking backward through history).
 - Nodes typed as `Commit` or `Branch`.
 - Metadata: author, timestamp, message.
 - Edges: `Contains` between branch and its commits, parent-commit relationships as a separate edge type (deferred).
+
+---
+
+## Future adapters (skeletons, not v1)
 
 ### AST adapter
 - Uses `web-tree-sitter` (WASM) on the frontend, OR `tree-sitter` Rust crate on backend.

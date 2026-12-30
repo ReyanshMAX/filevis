@@ -2,6 +2,8 @@
 
 All animation choreography. Tween manager design. Phase locking.
 
+> Written as a plan before the code. On 30 December 2026 the rotation and zoom sections were corrected against the code. The other samples and numbers are the original plan and can differ from the source.
+
 ---
 
 ## Tween manager
@@ -124,30 +126,14 @@ Driven by `{type: 'rotate', dx, dy}` commands streaming from input. Not a discre
 
 ### Model
 
-- World rotation stored as a Quaternion `worldRotation` in state.
-- Each `rotate` command adds an angular impulse:
-
-  ```typescript
-  const sensitivity = 0.005;          // tune
-  const yaw = dx * sensitivity;
-  const pitch = dy * sensitivity;
-  angularVelocity.x += pitch;
-  angularVelocity.y += yaw;
-  ```
-
-- Each frame:
-
-  ```typescript
-  worldRotation.multiply(quatFromEuler(angularVelocity));
-  angularVelocity.multiplyScalar(0.88);     // damping
-  if (angularVelocity.length() < 0.0001) angularVelocity.set(0,0,0);
-  ```
-
-- The scene's root group is bound to `worldRotation`; everything rotates with it. Camera stays at origin facing -Z.
+- `src/scene/camera-rig.ts` stores yaw and pitch, outside the Zustand store because they change every frame.
+- Each `rotate` command turns the world by `0.005` rad per pixel, so the surface follows the pointer, and updates the speed it had.
+- On `release`, the world keeps that speed and slows down by `exp(-2.6 * seconds)`. If the pointer had stopped, there is no momentum.
+- The scene's root group takes this rotation. The camera stays on +Z, looking at the centre.
 
 ### Clamping
 
-- No pitch clamp (you can roll fully). If users get disoriented, add a `±60°` pitch clamp later.
+- Pitch is limited, so the world cannot tip over, and there is no roll.
 
 ---
 
@@ -155,13 +141,7 @@ Driven by `{type: 'rotate', dx, dy}` commands streaming from input. Not a discre
 
 Driven by `{type: 'zoom', delta}`.
 
-- Direct mapping to camera Z-position:
-
-  ```typescript
-  cameraZ = clamp(cameraZ + delta * 0.5, -12, -3);
-  ```
-
-- No inertia, no tween. Snappy is correct here. If it feels jerky in testing, low-pass it with a 100ms IIR filter.
+- Moves the camera along Z, between `6.2` and `24` units from the centre. `cameraRig.targetDistance` changes at once, and the camera catches up over about 100 ms.
 
 ---
 

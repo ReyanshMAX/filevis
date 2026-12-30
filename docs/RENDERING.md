@@ -2,22 +2,24 @@
 
 The 3D scene, layout engine, visual design, and post-FX pipeline.
 
+> Written as a plan before the code. On 30 December 2026 the camera, post-FX and labels were corrected against the code. The other samples and numbers are the original plan and can differ from the source.
+
 ---
 
 ## Spatial model
 
 ### Camera
 
-- **Position:** fixed at world origin `(0, 0, 0)`.
-- **Does not translate during normal browsing.** Movement-feel comes from rotating the world around the camera, not moving the camera through the world. This eliminates motion-sickness risk on a fixed screen and keeps the "inside the structure" metaphor coherent.
-- **Rotation:** driven by drag input (mouse or open-palm hand drag). Camera orientation is stored as a Quaternion in state.
-- **Dolly:** the camera *does* translate on its forward (-Z) axis for zoom. Clamped `[-3, -12]` units from origin. Default `-5`.
-- **FOV:** `95°`. Wider than default (50°) to sell the "inside" feel. Above 110° distortion at the edges becomes ugly.
+- **Position:** outside the sphere, on +Z, looking at its centre, where the open node sits.
+- **Does not travel during normal browsing.** Movement-feel comes from turning the world in front of the camera, not moving the camera through it.
+- **Rotation:** driven by drag input (mouse, or a closed hand). It turns the world, never the camera. `src/scene/camera-rig.ts` stores it as yaw and pitch, so the world stays upright.
+- **Dolly:** the camera moves along Z for zoom, between `6.2` and `24` units from the centre. Default `11.5`.
+- **FOV:** `62°`.
 - **Near/far:** `0.1` / `100`.
 
 ### Layout
 
-- Nodes target the surface of a sphere of radius **5** units centered on the camera.
+- Nodes target the surface of a sphere of radius **5** units around the open node.
 - Force-directed simulation with custom **spherical constraint force**:
 
   ```typescript
@@ -155,26 +157,19 @@ Color `#4CDFE9`, alpha tied to camera distance.
 
 Order matters. Configured via `@react-three/postprocessing`:
 
-1. **UnrealBloomPass**
-   - threshold `0.4`
-   - strength `0.8`
-   - radius `0.6`
-2. **Depth fog** (built-in `THREE.Fog`, not a pass)
-   - color `#050810`
-   - near `4`, far `14`
-3. **ChromaticAberration**
-   - offset `(0.0008, 0.0008)`
-4. **Vignette**
-   - eskil `false`, offset `0.5`, darkness `0.6`
+1. **Bloom**: threshold `0.35`, intensity `0.9`, radius `0.6`
+2. **Vignette**: eskil `false`, offset `0.4`, darkness `0.6`
+
+Depth fog is `THREE.Fog`, not a pass: color `#02040a`, near `7`, far `24`. Chromatic aberration was planned and is not used.
 
 Phase 1 (empty scene): skip post-FX entirely.
-Phase 6 (polish): wire all four passes.
+Phase 6 (polish): wire the passes.
 
 ---
 
 ## Typography
 
-Labels via `drei`'s `<Html>` overlay component, attached to node positions:
+Labels are DOM elements over the canvas, placed every frame by `src/scene/Labels.tsx`. At most 30 show, and none overlap. Their style is `.labels` in `src/index.css`. The original plan:
 
 - Font: **JetBrains Mono** (primary) or **IBM Plex Mono** (fallback). Loaded via `@fontsource/jetbrains-mono`.
 - Weight: 400
@@ -213,5 +208,5 @@ When a level has >200 children, after sorting and slicing:
 - **One InstancedMesh per geometry type** is mandatory. Do not create per-node meshes.
 - **Instance buffer updates** batched per frame, single `needsUpdate = true` flush.
 - **Force sim work-budget**: cap at 16ms per frame. If not converged, skip the rest until next frame.
-- **Frustum culling**: leave default-enabled. With camera at origin and nodes on a sphere around it, culling is minimal benefit but doesn't hurt.
-- **Texture atlas for labels**: deferred. `<Html>` overlays scale fine for <50 visible labels at once.
+- **Frustum culling**: leave default-enabled. With the whole sphere in view, culling is minimal benefit but doesn't hurt.
+- **Texture atlas for labels**: deferred. DOM labels scale fine for the 30 shown at once.
