@@ -14,6 +14,7 @@ import { startActivity } from './state/activity';
 import { startFollow } from './state/follow';
 import { loadInitial } from './state/navigation';
 import { useOpenKeys } from './state/open-externally';
+import { showStart } from './state/shell';
 import { Activity, LiveToggles } from './ui/Activity';
 import { Detail } from './ui/Detail';
 import { Hands, HandsToggle } from './ui/Hands';
@@ -22,7 +23,6 @@ import { Outline } from './ui/Outline';
 import { Path } from './ui/Path';
 import { SceneBar } from './ui/SceneBar';
 import { Search } from './ui/Search';
-import { SourcePicker } from './ui/SourcePicker';
 import { Start } from './ui/Start';
 import { Status } from './ui/Status';
 
@@ -50,6 +50,33 @@ function SoundToggle() {
   );
 }
 
+/** The left column ends above whatever the hands show, which changes height as it goes. */
+function useRoomForHands(column: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = column.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    let watched: Element | null = null;
+    function measure() {
+      const view = document.querySelector('.hands, .hands-message');
+      if (view !== watched) {
+        observer.disconnect();
+        if (view) observer.observe(view);
+        watched = view;
+      }
+      const taken = view ? window.innerHeight - view.getBoundingClientRect().top : 0;
+      el?.style.setProperty('--hands', `${Math.ceil(taken)}px`);
+    }
+    measure();
+    // Starting, running and failed are different elements, drawn after this runs.
+    const changes = useHands.subscribe(() => requestAnimationFrame(measure));
+    return () => {
+      changes();
+      observer.disconnect();
+    };
+  }, [column]);
+}
+
 /** Clicks that hit no shape may still be on a label. */
 function selectLabel(e: MouseEvent) {
   const nodeId = e.type === 'click' && !dragState.isDragging ? labelAt(e.clientX, e.clientY) : null;
@@ -60,6 +87,8 @@ export default function App() {
   const stage = useRef<HTMLDivElement>(null);
   useMouseInput(stage);
   useOpenKeys();
+  const column = useRef<HTMLDivElement>(null);
+  useRoomForHands(column);
   const handsOff = useHands((s) => s.status === 'off');
 
   useEffect(() => {
@@ -82,7 +111,7 @@ export default function App() {
         </Canvas>
       </div>
 
-      <div className="top">
+      <div ref={column} className="top">
         <div className="here">
           <Path />
           <Outline />
@@ -90,20 +119,17 @@ export default function App() {
         </div>
         <div className="tools">
           <Search />
-          {tauriAdapter && <SourcePicker />}
+          {tauriAdapter && <button onClick={() => showStart()}>Change folder</button>}
         </div>
       </div>
 
       <Detail />
-      <SceneBar />
       <Status />
       <Hands />
 
       <footer>
-        <p>
-          Drag to turn, scroll to zoom, click to open, right-click to go back.
-          {!tauriAdapter && ' This is a sample project; the desktop app opens your own folders.'}
-        </p>
+        <SceneBar />
+        {!tauriAdapter && <p>This is a sample project; the desktop app opens your own folders.</p>}
         <div>
           <HandsToggle />
           <LiveToggles />

@@ -124,7 +124,8 @@ button:disabled {
 /* Overlays ignore the pointer so drags reach the scene; controls opt back in. */
 .top {
   position: absolute;
-  inset: 1.25rem 1.5rem auto;
+  /* --hands: how far up from the bottom the hand camera's view reaches. */
+  inset: 1.25rem 1.5rem max(4.5rem, var(--hands, 0px) + 1rem);
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -144,8 +145,22 @@ footer div {
 .here {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.75rem;
+  align-self: stretch;
   min-width: 0;
+  min-height: 0;
+}
+
+/* Kept at the bottom, so it stays put while the outline above changes with the folder. */
+.here > .activity {
+  flex: none;
+  max-height: 45%;
+  margin-top: auto;
+  overflow-y: auto;
+}
+
+.here > .path {
+  flex: none;
 }
 
 .path {
@@ -218,6 +233,10 @@ footer div {
   color: var(--dim);
 }
 
+.tools > button {
+  align-self: end;
+}
+
 .search {
   position: relative;
   z-index: 2;
@@ -268,11 +287,6 @@ footer div {
 .search .none {
   color: var(--dim);
   cursor: default;
-}
-
-.source {
-  display: flex;
-  gap: 0.4rem;
 }
 
 .detail {
@@ -429,6 +443,15 @@ footer div {
   color: var(--dim);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Between the panels, whichever are open. */
+#root:has(.outline, .activity) .status {
+  left: 18.5rem;
+}
+
+#root:has(.detail) .status {
+  right: 23.5rem;
 }
 
 .status {
