@@ -5,6 +5,7 @@
  *   node scripts/run-check.mjs scripts/journey.js [url]
  *
  * Bloom is left out, so frame rates are not those of the app. FULL_FX=1 puts it back.
+ * DESKTOP=1 loads pretend-desktop.js, so the page behaves as the desktop app.
  * Playwright is not a dependency of Atlas. It is looked up globally.
  */
 import { execSync } from 'node:child_process';
@@ -43,6 +44,9 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+  if (process.env.DESKTOP) {
+    await page.addInitScript({ path: path.join(import.meta.dirname, 'pretend-desktop.js') });
+  }
   // Without a GPU, bloom takes most of the frame and the checks time out. Dev server only.
   if (!process.env.FULL_FX) {
     await page.route('**/src/scene/PostFX.tsx*', (route) =>
