@@ -108,7 +108,7 @@ Tested on Windows 11, before the review parts were added:
 
 New on 30 December 2026: the start screen, the outline, the scene bar and Help, the upright scene, and reviewing changes. **None of this has been tested on Windows yet.** Nor has it been tried with a real camera or GPU.
 
-<!-- TODO(merge): say which of these passed on Linux in scripts/desktop-app-check.mjs, and in Chromium with a pretend backend. -->
+<!-- TODO(merge): say what passed on Linux in scripts/desktop-app-check.mjs after the merge, and in Chromium with a pretend backend. -->
 
 Limits:
 

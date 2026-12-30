@@ -41,7 +41,10 @@ const UI = {
   outlinePanel: '.outline',
   showOutline: /^Show outline/,
   edits: '.activity li button',
-  editsPanel: '.activity',
+  editsTotal: '.activity .total',
+  /** "+12" and "−3", in a row and in the total. */
+  added: '.plus',
+  removed: '.minus',
   reviewButton: /^Review changes/,
   nextButton: /^Next/,
   previousButton: /^Previous/,
@@ -249,10 +252,13 @@ async function click(what) {
 async function clickRow(selector, text) {
   const row = await until(`a row "${text}"`, () =>
     inPage(
-      (s, t) =>
-        [...document.querySelectorAll(s)].find(
-          (el) => el.title === t || el.innerText.trim().split('\n')[0] === t
-        ) ?? null,
+      (s, t) => {
+        const named = (el) => el.title === t || el.innerText.trim().split('\n')[0] === t;
+        const found = [...document.querySelectorAll(s)].find(named);
+        // The lists scroll, and WebKit's own scrolling can leave a row half hidden.
+        found?.scrollIntoView({ block: 'center' });
+        return found ?? null;
+      },
       selector,
       text
     )
@@ -421,17 +427,33 @@ async function openByPath(folder) {
 
 /** What the recap lists: { id: { added, removed } }. A count that is not shown is null. */
 const recap = () =>
-  inPage((s) => {
-    const listed = {};
-    for (const el of document.querySelectorAll(s)) {
-      const count = el.innerText.match(/\+([\d,]+)\s*[−-]([\d,]+)/);
-      listed[el.title] = count && {
-        added: Number(count[1].replace(/,/g, '')),
-        removed: Number(count[2].replace(/,/g, '')),
-      };
-    }
-    return listed;
-  }, UI.edits);
+  inPage(
+    (rows, added, removed) => {
+      const number = (el) => (el ? Number(el.textContent.replace(/\D/g, '')) : null);
+      const listed = {};
+      for (const row of document.querySelectorAll(rows)) {
+        const [plus, minus] = [row.querySelector(added), row.querySelector(removed)];
+        listed[row.title] = plus && minus && { added: number(plus), removed: number(minus) };
+      }
+      return listed;
+    },
+    UI.edits,
+    UI.added,
+    UI.removed
+  );
+
+/** The total as it reads on screen, such as "8 files changed, +120 −34". */
+const recapTotal = () =>
+  inPage(
+    (total, ...counts) => {
+      const el = document.querySelector(total);
+      const files = el?.innerText.match(/^[\d,]+ files? changed/)?.[0];
+      return [`${files},`, ...counts.map((s) => el?.querySelector(s)?.textContent)].join(' ');
+    },
+    UI.editsTotal,
+    UI.added,
+    UI.removed
+  );
 
 /** Changed lines on screen, as git writes them: "+text" and "-text". */
 const linesOnScreen = () =>
@@ -690,8 +712,7 @@ async function review(baselines) {
 
   const sum = (key) => changed.reduce((total, name) => total + expected[name][key], 0);
   const total = `${changed.length} files changed, +${sum('added')} −${sum('removed')}`;
-  const panel = await inPage((s) => document.querySelector(s)?.innerText ?? '', UI.editsPanel);
-  check(`the total is "${total}"`, panel.replace(/\s+/g, ' ').includes(total), panel.slice(0, 120));
+  check(`the total is "${total}"`, (await recapTotal()) === total, await recapTotal());
 
   // What the backend answers, line by line with line numbers.
   const differs = [];
