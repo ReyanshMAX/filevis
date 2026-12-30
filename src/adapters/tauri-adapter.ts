@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { AdapterResult, Node } from '../state/types';
-import type { Adapter, FileEdit, NodePreview } from './adapter';
+import type { Adapter, ChangeCount, FileDiff, FileEdit, NodePreview } from './adapter';
 
 /** Real files and git history, through the Rust backend. */
 export class TauriAdapter implements Adapter {
@@ -16,6 +16,19 @@ export class TauriAdapter implements Adapter {
 
   preview(id: string): Promise<NodePreview> {
     return invoke<NodePreview>('adapter_preview', { id });
+  }
+
+  diff(id: string): Promise<FileDiff> {
+    return invoke<FileDiff>('diff_file', { id });
+  }
+
+  changeCounts(ids: string[]): Promise<(ChangeCount | null)[]> {
+    return invoke<(ChangeCount | null)[]>('diff_counts', { ids });
+  }
+
+  /** The system's folder picker. Null when the user cancels. */
+  pickFolder(): Promise<string | null> {
+    return invoke<string | null>('pick_folder');
   }
 
   async watchEdits(rootId: string, onEdits: (edits: FileEdit[]) => void): Promise<() => void> {

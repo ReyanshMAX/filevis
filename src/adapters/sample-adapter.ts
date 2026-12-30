@@ -1,5 +1,5 @@
 import type { AdapterResult, Node } from '../state/types';
-import type { Adapter, FileEdit, NodePreview } from './adapter';
+import type { Adapter, ChangeCount, FileDiff, FileEdit, NodePreview } from './adapter';
 import { NEW_FILE, NEW_FILE_TEXT, REPLAY_PAUSE_MS, SAMPLE_SESSION } from './sample-session';
 import type { SampleEdit } from './sample-session';
 
@@ -92,6 +92,15 @@ export class SampleAdapter implements Adapter {
     if (!node) throw new Error(`"${id}" is not in the sample project.`);
     if (node.node_type === 'folder') return { kind: 'none', reason: 'This is a folder.' };
     return previews.get(id) ?? { kind: 'none', reason: 'No preview for this file.' };
+  }
+
+  // The replay has no before and after text yet, so the UI leaves changes out of the demo.
+  diff(): Promise<FileDiff> {
+    return Promise.resolve({ kind: 'none', reason: 'The sample project has no changes to show.' });
+  }
+
+  changeCounts(ids: string[]): Promise<(ChangeCount | null)[]> {
+    return Promise.resolve(ids.map(() => null));
   }
 
   /** There are no real files to watch, so this replays the scripted session, over and over. */

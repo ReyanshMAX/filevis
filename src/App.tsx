@@ -17,9 +17,13 @@ import { useOpenKeys } from './state/open-externally';
 import { Activity, LiveToggles } from './ui/Activity';
 import { Detail } from './ui/Detail';
 import { Hands, HandsToggle } from './ui/Hands';
+import { Help } from './ui/Help';
+import { Outline } from './ui/Outline';
 import { Path } from './ui/Path';
+import { SceneBar } from './ui/SceneBar';
 import { Search } from './ui/Search';
 import { SourcePicker } from './ui/SourcePicker';
+import { Start } from './ui/Start';
 import { Status } from './ui/Status';
 
 /** Sound is off until asked for: nobody expects a web page to hum. */
@@ -81,6 +85,7 @@ export default function App() {
       <div className="top">
         <div className="here">
           <Path />
+          <Outline />
           <Activity />
         </div>
         <div className="tools">
@@ -90,6 +95,7 @@ export default function App() {
       </div>
 
       <Detail />
+      <SceneBar />
       <Status />
       <Hands />
 
@@ -104,6 +110,9 @@ export default function App() {
           <SoundToggle />
         </div>
       </footer>
+
+      <Help />
+      <Start />
     </>
   );
 }

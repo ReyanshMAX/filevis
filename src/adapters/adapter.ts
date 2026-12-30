@@ -15,6 +15,36 @@ export interface FileEdit {
   at: number;
 }
 
+export interface DiffLine {
+  kind: 'same' | 'added' | 'removed';
+  /** Line number before the change. Null on added lines. */
+  before: number | null;
+  /** Line number after the change. Null on removed lines. */
+  after: number | null;
+  text: string;
+}
+
+/** What changed in a file since the baseline. Mirrors `FileDiff` in `src-tauri/src/diff.rs`. */
+export type FileDiff =
+  | {
+      kind: 'diff';
+      /** Changed places in order, each with a few unchanged lines around it. */
+      hunks: DiffLine[][];
+      added: number;
+      removed: number;
+      /** The diff was cut short. `added` and `removed` still count everything. */
+      truncated: boolean;
+      /** Short id of the commit it is compared with. */
+      base: string;
+    }
+  /** `reason` is shown as is. Also used when nothing changed. */
+  | { kind: 'none'; reason: string };
+
+export interface ChangeCount {
+  added: number;
+  removed: number;
+}
+
 /**
  * Data source for the scene. Mirrors the Rust `Adapter` trait.
  *
@@ -30,6 +60,13 @@ export interface Adapter {
   root(): Promise<Node>;
   listChildren(parentId: string): Promise<AdapterResult>;
   preview(id: string): Promise<NodePreview>;
+  /**
+   * What changed in a file since watching started. The baseline stays the same when the
+   * file is committed. Works for deleted files too.
+   */
+  diff(id: string): Promise<FileDiff>;
+  /** Lines added and removed per file, in the order asked. Null where there is no diff. */
+  changeCounts(ids: string[]): Promise<(ChangeCount | null)[]>;
   /**
    * Report file changes anywhere under `rootId` until the returned function is called.
    * Only one watch is active: starting another ends the previous one. Changes arrive in
