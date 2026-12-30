@@ -50,6 +50,22 @@ function sphereConstraint(radius: number, strength: number) {
   return force;
 }
 
+/** Pulls every node towards its planned place, so a level settles in the view chosen for it. */
+function homing(homes: SimNode[], strength: number) {
+  let nodes: SimNode[] = [];
+  function force() {
+    nodes.forEach((n, i) => {
+      n.vx = (n.vx ?? 0) + (homes[i].x - n.x) * strength;
+      n.vy = (n.vy ?? 0) + (homes[i].y - n.y) * strength;
+      n.vz = (n.vz ?? 0) + (homes[i].z - n.z) * strength;
+    });
+  }
+  force.initialize = (n: SimNode[]) => {
+    nodes = n;
+  };
+  return force;
+}
+
 /** Caps speed, so repulsion inside the initial tight ball cannot fling nodes away. */
 function speedLimit(maxPerTick: number) {
   let nodes: SimNode[] = [];
@@ -75,8 +91,15 @@ function speedLimit(maxPerTick: number) {
  *
  * Total charge is constant: at a fixed per-node charge the repulsion grows with the
  * node count and overpowers the sphere constraint (201 nodes settled at radius 22).
+ *
+ * `homes` are the planned places, in the order of the nodes. Without them the nodes only
+ * make room for each other.
  */
-export function createSimulation(nodes: SimNode[], nodeRadius: number): Simulation {
+export function createSimulation(
+  nodes: SimNode[],
+  nodeRadius: number,
+  homes: SimNode[] | null
+): Simulation {
   // SPEC-DEFER: d3-force-3d ships no types
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (forceSimulation as any)(nodes, 3)
@@ -88,6 +111,7 @@ export function createSimulation(nodes: SimNode[], nodeRadius: number): Simulati
     )
     .force('sphere', sphereConstraint(SPHERE_RADIUS, 0.05))
     .force('collide', forceCollide(nodeRadius).strength(0.5))
+    .force('homing', homes && homing(homes, 0.05))
     .force('limit', speedLimit(0.22))
     .velocityDecay(0.3)
     .alphaDecay(0.035)

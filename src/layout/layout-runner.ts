@@ -5,27 +5,34 @@ import type { SimNode, Simulation } from './spherical-force';
 
 const TICKS_PER_SECOND = 120;
 const FRAME_BUDGET_MS = 6;
+const SEED_RADIUS = 0.6;
 
 let sim: Simulation | null = null;
 let simNodes: SimNode[] = [];
 let owed = 0;
 
 /** Seed nodes in a tight ball at the centre, so the layout reads as a burst outward. */
-export function seedAtCentre(ids: string[]): void {
-  const dirs = sphereDirections(ids.length);
-  ids.forEach((id, i) => {
-    const [x, y, z] = dirs[i];
-    positionsMap.set(id, new THREE.Vector3(x, y, z).multiplyScalar(0.6));
-  });
+export function seedAtCentre(places: Map<string, THREE.Vector3>): void {
+  for (const [id, place] of places) {
+    positionsMap.set(id, place.clone().multiplyScalar(SEED_RADIUS / SPHERE_RADIUS));
+  }
 }
 
-/** Start laying out nodes that already have positions. */
-export function startLayout(ids: string[], nodeRadius: number): void {
+/**
+ * Start laying out nodes that already have positions. With `straightOut` each goes to the
+ * point on the sphere it is on the way to. Otherwise they move over to make room.
+ */
+export function startLayout(ids: string[], nodeRadius: number, straightOut: boolean): void {
   simNodes = ids.flatMap((id) => {
     const p = positionsMap.get(id);
     return p ? [{ id, x: p.x, y: p.y, z: p.z }] : [];
   });
-  sim = simNodes.length > 0 ? createSimulation(simNodes, nodeRadius) : null;
+  const homes = simNodes.map(({ id, x, y, z }) => {
+    const k = SPHERE_RADIUS / (Math.hypot(x, y, z) || 1);
+    return { id, x: x * k, y: y * k, z: z * k };
+  });
+  sim =
+    simNodes.length > 0 ? createSimulation(simNodes, nodeRadius, straightOut ? homes : null) : null;
   owed = 0;
 }
 

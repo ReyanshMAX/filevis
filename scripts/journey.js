@@ -31,15 +31,12 @@ async (page) => {
   /** Turn a node to the front, then really click its pixel. */
   const click = async (label, opts) => {
     const p = await page.evaluate(async (label) => {
-      const { store, positionsMap, rig } = window.__atlas;
+      const { store, spotOf, rig } = window.__atlas;
       const n = store.getState().currentNodes.find((x) => x.label === label);
       if (!n) return null;
       rig.flyToNode(n.id, 150);
       await new Promise((r) => setTimeout(r, 350));
-      const v = positionsMap.get(n.id).clone().applyQuaternion(rig.cameraRig.orientation);
-      const h = innerHeight / 2;
-      const k = h / Math.tan((31 * Math.PI) / 180) / (rig.cameraRig.distance - v.z);
-      return { x: innerWidth / 2 + v.x * k, y: h - v.y * k };
+      return spotOf(n);
     }, label);
     if (!p) return check(`find ${label}`, false, null);
     await page.mouse.move(p.x, p.y);

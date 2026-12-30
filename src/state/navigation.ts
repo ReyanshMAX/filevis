@@ -1,21 +1,20 @@
 /** User-level navigation. The only module that loads data into the store. */
 import { adapter, tauriAdapter } from '../adapters';
-import * as THREE from 'three';
 import {
   beginRun,
   cancelTransitions,
   closeTo,
   openNode,
   presentLevel,
+  unseenLevel,
 } from '../animation/transitions';
-import { SPHERE_RADIUS, sphereDirections } from '../layout/spherical-force';
 import { flyToNode } from '../scene/camera-rig';
 import { delay } from '../animation/tween-manager';
 import { positionsMap } from '../scene/positions-map';
 import { parentPath, isInside } from './paths';
 import { buildIndex, levelOf, pathTo } from './search-index';
-import { capNodes, useAtlasStore } from './store';
-import type { Breadcrumb, Level } from './store';
+import { useAtlasStore } from './store';
+import type { Level } from './store';
 import { TRUNCATED_ID, isContainer } from './types';
 import type { Node } from './types';
 
@@ -111,16 +110,6 @@ export function activate(nodeId: string): void {
   }
 }
 
-/** A level that was never on screen, laid out where the simulation would settle it. */
-function asBreadcrumb(level: Level): Breadcrumb {
-  const shown = capNodes(level);
-  const positions = new Map([[level.root.id, new THREE.Vector3()]]);
-  sphereDirections(shown.length).forEach(([x, y, z], i) =>
-    positions.set(shown[i].id, new THREE.Vector3(x, y, z).multiplyScalar(SPHERE_RADIUS))
-  );
-  return { ...level, positions, orientation: new THREE.Quaternion() };
-}
-
 /** Show the last level of a path straight away. False if there is none or it was interrupted. */
 async function jumpTo(path: Level[] | null): Promise<boolean> {
   const store = useAtlasStore.getState();
@@ -128,7 +117,7 @@ async function jumpTo(path: Level[] | null): Promise<boolean> {
   if (!path || !here) return false;
   const isCurrent = beginRun();
   store.setPhase('settling');
-  presentLevel(here, path.slice(0, -1).map(asBreadcrumb));
+  presentLevel(here, path.slice(0, -1).map(unseenLevel));
   await delay(500);
   if (!isCurrent()) return false;
   store.setPhase('idle');

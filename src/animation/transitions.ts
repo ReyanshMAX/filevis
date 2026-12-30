@@ -16,7 +16,9 @@ import { adapter } from '../adapters';
 import { audioEngine } from '../audio/synth';
 import { SPHERE_RADIUS } from '../layout/spherical-force';
 import { placeInGaps, seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
-import { cameraRig } from '../scene/camera-rig';
+import { planLevel } from '../layout/front-view';
+import type { Plan, View } from '../layout/front-view';
+import { cameraRig, openAt, orientationOf, setFront, turnTo, viewOf } from '../scene/camera-rig';
 import { clearInstanceOverrides, nodeEmissive, nodeScales } from '../scene/instance-overrides';
 import { crowdScale } from '../scene/node-visuals';
 import { positionsMap } from '../scene/positions-map';
@@ -39,6 +41,25 @@ const { In, Out } = TWEEN.Easing.Cubic;
 const CENTRE = new THREE.Vector3(0, 0, 0);
 
 let epoch = 0;
+
+/** The view each folder last opened with, for a reset after coming back up to it. */
+const fronts = new Map<string, View>();
+
+/** What an open that has not swapped levels yet came from. */
+let leaving: { crumb: Breadcrumb; id: string } | null = null;
+
+/** Plan a level and remember the view it opens with. */
+function plan(level: Level): Plan {
+  const made = planLevel(level);
+  fronts.set(level.root.id, made.view);
+  return made;
+}
+
+/** A level that was never on screen, as if it had been opened and left alone. */
+export function unseenLevel(level: Level): Breadcrumb {
+  const { positions, view } = plan(level);
+  return { ...level, positions, orientation: orientationOf(view) };
+}
 
 /** True until another transition starts. Take one before awaiting anything. */
 export function beginRun(): () => boolean {
@@ -76,16 +97,19 @@ export function presentLevel(level: Level, breadcrumbs: Breadcrumb[]): void {
   stopLayout();
   clearInstanceOverrides();
   positionsMap.clear();
+  leaving = null;
+  const isFirst = useAtlasStore.getState().currentRoot === null;
   useAtlasStore.getState().setLevel(level, breadcrumbs);
 
+  const { positions, view } = plan(level);
+  seedAtCentre(positions);
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  positionsMap.set(level.root.id, new THREE.Vector3());
-  seedAtCentre(ids);
   ids.forEach((id, i) => {
     nodeScales.set(id, 0);
     scaleNode(id, 1, SPAWN_MS, (i / ids.length) * STAGGER_TOTAL_MS);
   });
-  settle();
+  settle(true);
+  openAt(view, isFirst ? 1 : SPAWN_MS);
 }
 
 /** Room each node needs around it. */
@@ -93,9 +117,9 @@ function nodeRadius(count: number): number {
   return 0.6 * crowdScale(count);
 }
 
-function settle(): void {
+function settle(straightOut: boolean): void {
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  startLayout(ids, nodeRadius(ids.length));
+  startLayout(ids, nodeRadius(ids.length), straightOut);
 }
 
 /**
@@ -127,7 +151,7 @@ export async function refreshLevel(level: Level): Promise<boolean> {
   }
   useAtlasStore.getState().updateLevel(level);
   // Far more arrived than there were gaps for, so the level has to make room.
-  if (gap < 1.5 * nodeRadius(shown.length)) settle();
+  if (gap < 1.5 * nodeRadius(shown.length)) settle(false);
   return true;
 }
 
@@ -145,6 +169,7 @@ export async function openNode(node: Node): Promise<void> {
     orientation: cameraRig.orientation.clone(),
   };
 
+  leaving = { crumb, id: node.id };
   store.setPhase('charging');
   store.setSelected(node.id);
   store.setDetail(null);
@@ -197,6 +222,7 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
   tweenManager.cancelAll();
   stopLayout();
   const store = useAtlasStore.getState();
+  leaving = null;
   store.setPhase('collapsing');
   clearInstanceOverrides();
   positionsMap.clear();
@@ -213,12 +239,9 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
   }
   store.setLevel(crumb, breadcrumbs);
 
-  const start = cameraRig.orientation.clone();
-  cameraRig.velocity.x = cameraRig.velocity.y = 0;
-  tweenManager.run('camera', {
-    ms: RESTORE_MS,
-    onUpdate: (t) => cameraRig.orientation.slerpQuaternions(start, crumb.orientation, t),
-  });
+  const view = viewOf(crumb.orientation);
+  setFront(fronts.get(crumb.root.id) ?? view);
+  turnTo(view, RESTORE_MS);
 
   void delay(RESTORE_MS).then(() => {
     if (!isCurrent()) return;
@@ -227,7 +250,7 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
     const unsettled = [...crumb.positions].some(
       ([id, p]) => id !== crumb.root.id && Math.abs(p.length() - SPHERE_RADIUS) > 0.4
     );
-    if (unsettled) settle();
+    if (unsettled) settle(true);
   });
 }
 
@@ -236,14 +259,8 @@ export async function closeTo(index?: number): Promise<void> {
   const store = useAtlasStore.getState();
   const { breadcrumbs, currentRoot, phase } = store;
   if (phase === 'charging' && index === undefined) {
-    // Interrupt an open that has not swapped levels yet.
-    if (!currentRoot) return;
-    cancelTransitions();
-    presentLevel(
-      { root: currentRoot, nodes: store.levelNodes, total: store.levelTotal },
-      breadcrumbs
-    );
-    store.setPhase('idle');
+    // Interrupt an open that has not swapped levels yet. Everything goes back to its place.
+    if (leaving) restoreLevel(leaving.crumb, breadcrumbs, leaving.id);
     return;
   }
   const target = index ?? breadcrumbs.length - 1;
