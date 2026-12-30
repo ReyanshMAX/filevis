@@ -13,17 +13,20 @@ async (page) => {
   page.on('console', (m) => m.type() === 'error' && !/^(INFO|I\d|W\d)/.test(m.text()) && errors.push(m.text().slice(0, 200)));
   const wait = (ms) => page.waitForTimeout(ms);
 
-  await page.evaluate(() => localStorage.removeItem('atlas:hand-calibration'));
-  await page.reload();
+  // The first request for the worker makes Vite bundle its library and reload the page. Let that pass.
+  await page.evaluate(() => { localStorage.removeItem('atlas:hand-calibration'); return fetch('/src/input/hands/worker.ts?worker_file&type=module'); });
+  await wait(4000); await page.reload();
   const prepare = async (page) => {
   await page.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await page.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 480;
     const g = canvas.getContext('2d'); let n = 0;
-    setInterval(() => { g.fillStyle = `rgb(${n++ % 9},9,9)`; g.fillRect(0, 0, 640, 480); }, 33);
+    setInterval(() => { if (window.__cameraStill) return; g.fillStyle = `rgb(${n++ % 9},9,9)`; g.fillRect(0, 0, 640, 480); }, 33);
+    /** Without a GPU the model takes most of the machine to look at an empty picture, and the page can't keep up with the simulated hands. A still camera sends nothing to look at. */
+    window.__restCamera = async () => { await new Promise((r) => setTimeout(r, 2500)); window.__cameraStill = hands.useHands.getState().rate < 15; await new Promise((r) => setTimeout(r, 1000)); return window.__cameraStill; };
     navigator.mediaDevices.getUserMedia = async () => (window.__stream = canvas.captureStream(30));
 
-    const { hands, store, positionsMap, rig } = window.__atlas;
+    const { hands, store, spotOf, rig } = window.__atlas;
     const noise = (a) => a * (Math.random() + Math.random() + Math.random() - 1.5);
     /** A hand in metres, palm to the camera. `curl` closes the four fingers, `pinch` brings the thumb to the index finger. */
     const shape = (curl, pinch, point) => {
@@ -54,9 +57,7 @@ async (page) => {
     };
     window.__px = (label) => {
       const s = store.getState(); const n = [s.currentRoot, ...s.currentNodes].find((n) => n.label === label);
-      const v = positionsMap.get(n.id).clone().applyQuaternion(rig.cameraRig.orientation);
-      const k = innerHeight / 2 / Math.tan((31 * Math.PI) / 180) / (rig.cameraRig.distance - v.z);
-      return { x: innerWidth / 2 + v.x * k, y: innerHeight / 2 - v.y * k };
+      const { x, y } = spotOf(n); return { x, y };
     };
     window.__front = async (label) => { rig.flyToNode(store.getState().currentNodes.find((n) => n.label === label).id, 200); await new Promise((r) => setTimeout(r, 400)); };
   });
@@ -67,6 +68,7 @@ async (page) => {
   await page.getByRole('button', { name: 'Hands off' }).click();
   const t0 = Date.now(); await page.waitForFunction(() => window.__atlas.hands.useHands.getState().status !== 'starting', null, { timeout: 25000 });
   let s = await st(); check('starts, and asks to calibrate the first time', s.status.status === 'on' && s.status.calibrating === 'open', s.status); out.push(`started in ${Date.now() - t0} ms`);
+  if (await page.evaluate(() => __restCamera())) out.push('the model is slow here (no GPU), so the camera stands still after the start');
   const centre = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
   await page.evaluate(() => __play(1900, () => [{ x: 700, y: 430 }])); s = await st(); check('open hand is accepted', s.status.calibrating === 'fist', s.status);
   await page.screenshot({ path: '.playwright-mcp/hands-calibrate.png' });
@@ -149,7 +151,7 @@ async (page) => {
     const invoke = async (cmd, a) => { if (cmd === 'adapter_root') return node('C:\\p', 'folder', {}); if (cmd === 'adapter_list_children') return a.parentId === 'C:\\p' ? { nodes, total: nodes.length } : { nodes: [], total: 0 }; if (cmd === 'adapter_preview') return { kind: 'text', text: 'line\n'.repeat(60), truncated: false }; if (cmd === 'open_in_app') window.__opened.push(a.id); return cmd === 'watch_start' ? 1 : undefined; };
     window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => n++, unregisterCallback: () => {} };
   });
-  await desk.goto(page.url()); await prepare(desk); await desk.keyboard.press('h'); await desk.waitForFunction(() => window.__atlas.hands.useHands.getState().status === 'on', null, { timeout: 25000 });
+  await desk.goto(page.url()); await prepare(desk); await desk.keyboard.press('h'); await desk.waitForFunction(() => window.__atlas.hands.useHands.getState().status === 'on', null, { timeout: 25000 }); await desk.evaluate(() => __restCamera());
   const grab = (spot, { hold = 200, gap = 0, times = 1 } = {}) => desk.evaluate(async ({ spot, hold, gap, times }) => {
     if (typeof spot === 'string') await __front(spot); const box = document.querySelector('.detail')?.getBoundingClientRect();
     const p = typeof spot === 'string' ? __px(spot) : { x: box.left + box.width * spot[0], y: box.top + box.height * spot[1] };

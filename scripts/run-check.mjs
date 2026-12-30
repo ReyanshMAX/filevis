@@ -43,13 +43,15 @@ const browser = await chromium.launch({
   ],
 });
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+  // A context of its own, because hands-check opens a second page in it.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 860 } });
+  const page = await context.newPage();
   if (process.env.DESKTOP) {
     await page.addInitScript({ path: path.join(import.meta.dirname, 'pretend-desktop.js') });
   }
   // Without a GPU, bloom takes most of the frame and the checks time out. Dev server only.
   if (!process.env.FULL_FX) {
-    await page.route('**/src/scene/PostFX.tsx*', (route) =>
+    await context.route('**/src/scene/PostFX.tsx*', (route) =>
       route.fulfill({ contentType: 'text/javascript', body: 'export const PostFX = () => null;' })
     );
   }
