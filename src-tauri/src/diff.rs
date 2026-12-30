@@ -47,6 +47,9 @@ pub enum FileDiff {
     },
     None {
         reason: String,
+        /// Whether it is certain that the file is as it was. Not when it cannot be compared.
+        #[serde(skip)]
+        is_same: bool,
     },
 }
 
@@ -377,11 +380,17 @@ impl<'a> Comparer<'a> {
         }
     }
 
+    /// Zeros for a file that is as it was. None for a change without lines to count, such as
+    /// one to a binary file, and for a file that cannot be compared.
     fn count(&mut self, ids: &[String]) -> Vec<Option<ChangeCount>> {
         ids.iter()
             .map(|id| match self.compare(id, 0) {
                 Ok(FileDiff::Diff { added, removed, .. }) => Some(ChangeCount { added, removed }),
-                Ok(FileDiff::None { .. }) | Err(_) => None,
+                Ok(FileDiff::None { is_same, .. }) => is_same.then_some(ChangeCount {
+                    added: 0,
+                    removed: 0,
+                }),
+                Err(_) => None,
             })
             .collect()
     }
@@ -480,7 +489,13 @@ fn compare_in_repo(
     }
 
     let (compared, if_same) = match (&old, on_disk) {
-        (None, None) => return Ok(no_diff("This file no longer exists.")),
+        // Created since, and deleted again.
+        (None, None) => {
+            return Ok(FileDiff::None {
+                reason: "This file no longer exists.".to_string(),
+                is_same: true,
+            })
+        }
         // Not left to git, which does not show the lines of an ignored file.
         (None, Some(metadata)) => {
             let content = read_content(path, metadata)?;
@@ -504,7 +519,11 @@ fn compare_in_repo(
         }
     };
     Ok(match compared {
-        Compared::Same | Compared::Typechange => no_diff(if_same),
+        Compared::Same | Compared::Typechange => FileDiff::None {
+            reason: if_same.to_string(),
+            // An empty file that is new or deleted has no lines, but it is a change.
+            is_same: old.is_some() && on_disk.is_some(),
+        },
         Compared::Binary => no_diff("This is a binary file."),
         Compared::Changed {
             hunks,
@@ -524,6 +543,7 @@ fn compare_in_repo(
 fn no_diff(reason: &str) -> FileDiff {
     FileDiff::None {
         reason: reason.to_string(),
+        is_same: false,
     }
 }
 
@@ -721,7 +741,7 @@ pub(crate) mod tests {
 
         fn reason(&self, name: &str) -> String {
             match self.diff(name) {
-                FileDiff::None { reason } => reason,
+                FileDiff::None { reason, .. } => reason,
                 diff => panic!("{name} has a diff: {diff:?}"),
             }
         }
@@ -1295,9 +1315,63 @@ pub(crate) mod tests {
         let count = |added, removed| Some(ChangeCount { added, removed });
         assert_eq!(
             counts,
-            [count(2, 1), None, None, None, count(1, 1), count(2, 1)]
+            [
+                count(2, 1),
+                None,
+                count(0, 0),
+                None,
+                count(1, 1),
+                count(2, 1)
+            ]
         );
         assert_eq!(comparer.repos.len(), 2);
+    }
+
+    /// The recap leaves out the first group and lists the second without a count.
+    #[test]
+    fn counts_tell_unchanged_files_from_those_without_a_count() {
+        let project = Project::with(&[
+            ("back.txt", "one\n"),
+            ("same.png", "a\0b"),
+            ("changed.png", "a\0b"),
+            ("emptied.txt", ""),
+            ("sub/a.txt", "one\n"),
+        ]);
+        let count = |project: &Project, name: &str| {
+            Comparer::new(&project.adapter, &project.baseline)
+                .count(&[project.id(name)])
+                .remove(0)
+        };
+        project.write("back.txt", "two\n");
+        project.write("back.txt", "one\n");
+        project.write("brief.txt", "one\n");
+        project.remove("brief.txt");
+        for name in ["back.txt", "same.png", "brief.txt"] {
+            let zeros = ChangeCount {
+                added: 0,
+                removed: 0,
+            };
+            assert_eq!(count(&project, name), Some(zeros), "{name}");
+        }
+
+        project.write("changed.png", "a\0c");
+        project.write("new.png", "a\0c");
+        project.write("huge.txt", vec![b'a'; MAX_FILE_BYTES + 1]);
+        project.write("new-and-empty.txt", "");
+        project.remove("emptied.txt");
+        for name in [
+            "changed.png",
+            "new.png",
+            "huge.txt",
+            "new-and-empty.txt",
+            "emptied.txt",
+            "sub",
+            "../gone.txt",
+        ] {
+            assert_eq!(count(&project, name), None, "{name}");
+        }
+        // Gone as well, but not in a repo.
+        assert_eq!(count(&Project::bare(), "brief.txt"), None);
     }
 
     #[test]
@@ -1371,8 +1445,9 @@ pub(crate) mod tests {
             .iter()
             .zip(counts)
             .filter_map(|(name, count)| {
-                let count = count?;
-                Some(format!("{}\t{}\t{name}", count.added, count.removed))
+                let ChangeCount { added, removed } = count?;
+                // Git leaves out files that did not change.
+                (added + removed > 0).then(|| format!("{added}\t{removed}\t{name}"))
             })
             .collect();
         expected.sort_unstable();
