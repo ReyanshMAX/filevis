@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { tauriAdapter } from '../adapters';
 import { isTyping } from '../input/is-typing';
 import { useAtlasStore } from './store';
+import { isUnlisted } from './types';
 import type { Node } from './types';
 
 const agent = navigator.userAgent;
@@ -13,9 +14,10 @@ export const FILE_MANAGER = agent.includes('Windows')
     ? 'Finder'
     : 'file manager';
 
-/** Real files and folders only. Commits live inside git. */
+/** Real files and folders that are still there. Commits live inside git. */
 export function isOpenable(node: Node): boolean {
-  return tauriAdapter !== null && (node.node_type === 'file' || node.node_type === 'folder');
+  if (tauriAdapter === null || isUnlisted(node)) return false;
+  return node.node_type === 'file' || node.node_type === 'folder';
 }
 
 function report(node: Node, err: unknown): void {

@@ -1,0 +1,387 @@
+/* The file panel and the list of recent edits. */
+:root {
+  /* Lines of a diff. The sign beside each line says the same without colour. */
+  --added: #7fe8b4;
+  --removed: #ff9d94;
+}
+
+.detail {
+  position: absolute;
+  top: 9rem;
+  right: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(22rem, calc(100vw - 3rem));
+  max-height: calc(100vh - 14rem);
+  padding: 1rem;
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  border-left: 2px solid var(--amber);
+}
+
+/* Code needs longer lines. 24rem in the smallest window, 34rem in the default one. */
+.detail.wide {
+  width: clamp(22rem, 40vw - 1rem, 38rem);
+  /* Denser than --glass: names in the scene pass right behind the code. */
+  background: rgb(4 14 24 / 0.95);
+}
+
+/* These give way to the text when there is little height. */
+.detail > :not(.preview, .changes) {
+  flex: none;
+}
+
+.detail header {
+  display: flex;
+  gap: 1rem;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.detail h2 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.detail header button {
+  padding: 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  color: var(--dim);
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.actions .aimed {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.preview {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 40vh;
+  margin: auto;
+}
+
+.preview pre {
+  margin: 0;
+  font:
+    12px/1.55 'JetBrains Mono',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.preview em,
+.preview p {
+  color: var(--dim);
+}
+
+/* A lower bound on specificity: the column this sits in may set another limit. */
+:where(.activity) {
+  max-height: 45vh;
+}
+
+.activity {
+  display: flex;
+  flex-direction: column;
+  width: 17rem;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0.75rem 0;
+  /* Denser than --glass: names in the scene pass right behind these short lines. */
+  background: rgb(4 14 24 / 0.95);
+  border: 1px solid var(--edge);
+  border-left: 2px solid var(--live);
+  pointer-events: auto;
+}
+
+.activity h2 {
+  padding: 0 1rem 0.35rem;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+.activity li button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 0.75rem;
+  width: 100%;
+  padding: 0.25rem 1rem;
+  line-height: 1.3;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.activity li button:hover {
+  background: rgb(76 223 233 / 0.12);
+}
+
+.activity li button:focus-visible {
+  outline-offset: -2px;
+}
+
+.activity span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity .what {
+  grid-column: 1 / -1;
+  font-size: 0.9rem;
+  color: var(--dim);
+}
+
+.activity .age {
+  justify-self: end;
+  font-size: 0.9rem;
+  color: var(--dim);
+}
+
+.activity > * {
+  flex: none;
+}
+
+.activity ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.activity .total,
+.activity .cut,
+.activity .review {
+  padding: 0 1rem 0.5rem;
+}
+
+.activity h2:has(+ .total) {
+  padding-bottom: 0;
+}
+
+.activity .cut {
+  font-size: 0.9rem;
+  line-height: 1.3;
+  color: var(--dim);
+}
+
+.activity li button[aria-current] {
+  background: rgb(255 224 102 / 0.14);
+  box-shadow: inset 2px 0 var(--amber);
+}
+
+.activity .unchanged span:first-child {
+  color: var(--dim);
+}
+
+/* Beside the counts, when there are any. */
+.activity .what:has(+ .line-count) {
+  grid-column: auto;
+}
+
+.line-count {
+  position: relative;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity .total .line-count {
+  font-size: inherit;
+}
+
+.line-count b {
+  font-weight: 500;
+}
+
+.plus {
+  color: var(--added);
+}
+
+.minus {
+  color: var(--removed);
+}
+
+.review-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--edge);
+}
+
+.review-bar span {
+  margin-left: 0.25rem;
+}
+
+.review-bar [aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.views {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--edge);
+}
+
+.views [role='tablist'] {
+  display: flex;
+  gap: 1rem;
+}
+
+.views [role='tab'] {
+  padding: 0 0.1rem 0.25rem;
+  margin-bottom: -1px;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+
+.views [role='tab']:hover {
+  color: var(--cyan);
+}
+
+.views [role='tab'][aria-selected='true'] {
+  color: var(--light);
+  border-bottom-color: var(--cyan);
+}
+
+.views .line-count {
+  padding-bottom: 0.25rem;
+  font-size: 1rem;
+}
+
+.changes {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.changes p {
+  color: var(--dim);
+}
+
+.changes .cut {
+  padding-bottom: 0.5rem;
+}
+
+/* Most answers come at once. A word that flashes by for each file would only distract. */
+.changes .loading {
+  animation: appear 0s 250ms backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+.changes table {
+  width: 100%;
+  font:
+    12px/1.55 'JetBrains Mono',
+    monospace;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.changes col.sign {
+  width: 2.5ch;
+}
+
+.changes td {
+  padding: 0;
+  vertical-align: top;
+}
+
+.changes tbody tr:not(.gap) td:nth-child(-n + 2) {
+  padding-right: 1ch;
+  color: var(--dim);
+  text-align: right;
+  user-select: none;
+}
+
+.changes td:nth-child(3) {
+  text-align: center;
+  user-select: none;
+}
+
+.changes td:nth-child(4) {
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+
+.changes .added {
+  background: rgb(127 232 180 / 0.13);
+}
+
+.changes .removed {
+  background: rgb(255 157 148 / 0.13);
+}
+
+.changes .added td:nth-child(3) {
+  color: var(--added);
+}
+
+.changes .removed td:nth-child(3) {
+  color: var(--removed);
+}
+
+.changes .gap td {
+  padding: 0.35rem 0 0.35rem 1ch;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+.base {
+  font-size: 0.9rem;
+  line-height: 1.3;
+  color: var(--dim);
+}
+
+.base code {
+  font:
+    0.85em 'JetBrains Mono',
+    monospace;
+  color: var(--light);
+}
+
+/* Little height: what the panel is for comes before the full path. */
+@media (max-height: 760px) {
+  .detail.wide {
+    gap: 0.5rem;
+    padding: 0.75rem;
+  }
+
+  .detail.wide .id {
+    display: none;
+  }
+}
