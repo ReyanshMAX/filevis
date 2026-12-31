@@ -6,7 +6,7 @@ type Changes = Extract<FileDiff, { kind: 'diff' }>;
 const SIGN = { same: '', added: '+', removed: '−' };
 const NAME = { same: '', added: 'Added', removed: 'Removed' };
 
-/** Git's own name for a folder without files. Stands for a repo that had no commits. */
+/** Git's own name for a folder without files. Stands for a repo that was not there or empty. */
 const EMPTY_TREE = '4b825dc';
 
 /** "+12 −3" */
@@ -124,7 +124,7 @@ export function Baseline({ base }: { base: string }) {
   return (
     <p className="base">
       {base === EMPTY_TREE ? (
-        'There was no commit yet when Atlas started watching, so everything counts as added.'
+        'This repository had no commits when Atlas started watching, or was not there yet. Everything in it counts as added, also files that were there before.'
       ) : (
         <>
           Compared with commit <code>{base}</code>, the last one when Atlas started watching.
