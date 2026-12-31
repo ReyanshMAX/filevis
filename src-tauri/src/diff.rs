@@ -2,18 +2,22 @@
 //!
 //! The commit to compare with is pinned per repo in a [`Baseline`], so a diff is still there
 //! after an agent commits its work, amends it or switches branches. Nothing here writes to a repo.
+//!
+//! Files are read here and not by libgit2. That maps them into memory, which ends the app if a
+//! file is cut short meanwhile, and on Windows makes another program's save fail.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{anyhow, Result};
 use git2::{
-    AttrCheckFlags, AttrValue, Delta, DiffLineType, DiffOptions, ErrorCode, ObjectType, Oid, Patch,
-    Repository, RepositoryOpenFlags, Tree,
+    AttrCheckFlags, AttrValue, Config, DiffLineType, DiffOptions, ErrorCode, ObjectType, Oid,
+    Patch, Repository, RepositoryOpenFlags, Tree,
 };
 use serde::Serialize;
 use tauri::State;
@@ -22,7 +26,7 @@ use crate::adapters::filesystem::{
     describe_io_error, is_missing, nearest_existing_folder, real_path,
 };
 use crate::adapters::Adapter;
-use crate::ipc::AdapterRegistry;
+use crate::ipc::Sources;
 use crate::watch::lock;
 
 /// Larger files are not compared. The text of either version counts.
@@ -77,11 +81,12 @@ pub struct ChangeCount {
 
 #[tauri::command]
 pub async fn diff_file(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     id: String,
 ) -> Result<FileDiff, String> {
-    registry
-        .run_on_source(move |source| {
+    sources
+        .run(source, move |source| {
             let baseline = source.baselines.current();
             Comparer::new(source.adapter.as_ref(), &baseline).compare(&id, MAX_LINES)
         })
@@ -90,15 +95,33 @@ pub async fn diff_file(
 
 #[tauri::command]
 pub async fn diff_counts(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     ids: Vec<String>,
 ) -> Result<Vec<Option<ChangeCount>>, String> {
-    registry
-        .run_on_source(move |source| {
+    sources
+        .run(source, move |source| {
             let baseline = source.baselines.current();
             Ok(Comparer::new(source.adapter.as_ref(), &baseline).count(&ids))
         })
         .await
+}
+
+/// Lets other programs rename and delete the files that libgit2 reads itself, such as
+/// `.gitattributes`. By default, their save would fail at that moment.
+#[cfg(windows)]
+pub fn share_opened_files() {
+    use std::os::raw::{c_int, c_ulong};
+    const READ_WRITE_AND_DELETE: c_ulong = 0x1 | 0x2 | 0x4;
+    // Not offered by git2. SAFETY: called once, before anything uses libgit2, with the type
+    // of number that this option takes.
+    let result = unsafe {
+        libgit2_sys::git_libgit2_opts(
+            libgit2_sys::GIT_OPT_SET_WINDOWS_SHAREMODE as c_int,
+            READ_WRITE_AND_DELETE,
+        )
+    };
+    debug_assert_eq!(result, 0);
 }
 
 /// The baseline of the opened folder. Another folder has its own.
@@ -113,6 +136,15 @@ impl Baselines {
         lock(&self.current).1.clone()
     }
 
+    /// The one a new watch adds to: the current one, or an empty one to start over.
+    pub fn for_watch(&self, keep: bool) -> Arc<Baseline> {
+        if keep {
+            self.current()
+        } else {
+            Arc::default()
+        }
+    }
+
     /// Does nothing if a watch that was asked for later has already started. A watch that
     /// stops leaves its baseline, so its edits can still be reviewed.
     pub fn replace(&self, watch_id: u64, baseline: Arc<Baseline>) {
@@ -123,17 +155,29 @@ impl Baselines {
     }
 }
 
-/// The commit each repo is compared with, under the path of its `.git` folder.
-/// None for a repo that had no commits.
-#[derive(Default)]
+/// What each repo is compared with.
 pub struct Baseline {
+    started: SystemTime,
+    /// The commit, under the path of the repo's `.git` folder. None if it had no commits.
     pinned: Mutex<HashMap<PathBuf, Option<Oid>>>,
+    /// Folders that were in no repo when they were looked at. If one is later, it is new.
+    without_repo: Mutex<HashSet<PathBuf>>,
+}
+
+impl Default for Baseline {
+    fn default() -> Self {
+        Self {
+            started: SystemTime::now(),
+            pinned: Mutex::default(),
+            without_repo: Mutex::default(),
+        }
+    }
 }
 
 impl Baseline {
     /// Pins the repo that a folder is in, if any.
     pub fn pin_repo_at(&self, folder: &Path) {
-        let Ok(Some(git_folder)) = find_git_folder(folder) else {
+        let Ok(Some(git_folder)) = self.find_git_folder(folder) else {
             return;
         };
         if lock(&self.pinned).contains_key(&git_folder) {
@@ -152,7 +196,37 @@ impl Baseline {
         }
     }
 
-    /// The pinned commit, which is the current one the first time.
+    /// Also finds a repo above the opened folder, as that can be a part of a project.
+    fn find_git_folder(&self, folder: &Path) -> Result<Option<PathBuf>> {
+        match Repository::discover_path(folder, [] as [&Path; 0]) {
+            Ok(git_folder) => Ok(Some(git_folder)),
+            Err(e) if e.code() == ErrorCode::NotFound => {
+                lock(&self.without_repo).insert(folder.to_path_buf());
+                Ok(None)
+            }
+            Err(e) => Err(describe_git_error(&e)),
+        }
+    }
+
+    /// Whether the repo was made or cloned since the start, so none of it was there before.
+    fn is_new(&self, repo: &Repository) -> bool {
+        // A worktree is as old as the repo it belongs to.
+        let made = fs::metadata(repo.commondir()).and_then(|m| m.created());
+        if made.is_ok_and(|made| made > self.started) {
+            return true;
+        }
+        let work_folder = repo.workdir().filter(|_| !repo.is_worktree());
+        work_folder
+            .and_then(|folder| real_path(folder).ok())
+            .is_some_and(|folder| {
+                lock(&self.without_repo)
+                    .iter()
+                    .any(|known| known.starts_with(&folder))
+            })
+    }
+
+    /// The pinned commit, which is the current one the first time. None in a new repo, as an
+    /// agent can commit its work before anyone looks.
     fn pin(&self, git_folder: PathBuf, repo: &Repository) -> Result<Option<Oid>> {
         let mut pinned = lock(&self.pinned);
         if let Some(commit) = pinned.get(&git_folder) {
@@ -162,21 +236,13 @@ impl Baseline {
             }
         }
         let commit = match repo.head().and_then(|head| head.peel_to_commit()) {
+            _ if self.is_new(repo) => None,
             Ok(commit) => Some(commit.id()),
             Err(e) if e.code() == ErrorCode::UnbornBranch => None,
             Err(e) => return Err(describe_git_error(&e)),
         };
         pinned.insert(git_folder, commit);
         Ok(commit)
-    }
-}
-
-/// Also finds a repo above the opened folder, as that can be a part of a project.
-fn find_git_folder(folder: &Path) -> Result<Option<PathBuf>> {
-    match Repository::discover_path(folder, [] as [&Path; 0]) {
-        Ok(git_folder) => Ok(Some(git_folder)),
-        Err(e) if e.code() == ErrorCode::NotFound => Ok(None),
-        Err(e) => Err(describe_git_error(&e)),
     }
 }
 
@@ -295,48 +361,118 @@ impl BaseRepo {
         (name == "lfs" || runs("clean") || runs("process")).then(|| name.to_string())
     }
 
-    /// Git for Windows always sets `core.autocrlf` in a file of its own. If there is no value,
-    /// that file was not found, which happens with some ways of installing git.
-    fn lacks_git_settings(&self) -> bool {
-        cfg!(windows)
-            && self
-                .repo
-                .config()
-                .is_ok_and(|config| config.get_entry("core.autocrlf").is_err())
+    /// Uses what `.gitattributes` says about binary files.
+    fn diff(&self, old: &BaseFile, new: &[u8], max_lines: usize) -> Result<Compared, git2::Error> {
+        let before = self.repo.find_blob(old.id)?;
+        if before.content() == new {
+            return Ok(Compared::Same);
+        }
+        let path = Some(Path::new(&old.path));
+        let options = &mut diff_options();
+        let patch = Patch::from_blob_and_buffer(&before, path, new, path, Some(options))?;
+        read_patch(&patch, max_lines)
     }
 
-    /// Compares as `git diff` does, with the repo's rules for line endings and binary files.
-    fn diff_as_git(&self, old: &BaseFile, max_lines: usize) -> Result<Compared, git2::Error> {
-        let mut options = diff_options();
-        options
-            .pathspec(old.path.as_str())
-            .disable_pathspec_match(true)
-            .include_typechange(true);
-        let tree = self.tree()?;
-        let diff = self
-            .repo
-            .diff_tree_to_workdir(tree.as_ref(), Some(&mut options))?;
-        // Where a file has become a folder or the other way round, there are others.
-        let index = diff
-            .deltas()
-            .position(|delta| delta.old_file().path_bytes() == Some(old.path.as_bytes()));
-        let Some(index) = index else {
-            return Ok(Compared::Same);
-        };
-        if diff
-            .get_delta(index)
-            .is_some_and(|d| d.status() == Delta::Typechange)
-        {
-            return Ok(Compared::Typechange);
+    /// The bytes git would store for a file, which can have other line endings than on disk.
+    fn stored_form(&self, path: &str, content: Vec<u8>) -> Result<Vec<u8>, git2::Error> {
+        if !has_crlf(&content) {
+            return Ok(content);
         }
-        match Patch::from_diff(&diff, index)? {
-            Some(patch) => read_patch(&patch, max_lines),
-            None if diff.get_delta(index).is_some_and(|d| d.flags().is_binary()) => {
-                Ok(Compared::Binary)
+        let converts = match self.line_ending_rule(path)? {
+            LineEndings::Keep => false,
+            LineEndings::Convert => true,
+            // A file that was stored with CRLF keeps it.
+            LineEndings::Guess => !looks_binary(&content) && !self.is_staged_with_crlf(path)?,
+        };
+        Ok(if converts {
+            without_crlf(&content)
+        } else {
+            content
+        })
+    }
+
+    /// As described in `gitattributes`, under "text" and "eol".
+    fn line_ending_rule(&self, path: &str) -> Result<LineEndings, git2::Error> {
+        let attribute = |name| {
+            self.repo
+                .get_attr(Path::new(path), name, AttrCheckFlags::FILE_THEN_INDEX)
+                .map(AttrValue::from_string)
+        };
+        // `crlf` is the older name of `text`.
+        for name in ["text", "crlf"] {
+            match attribute(name)? {
+                AttrValue::True | AttrValue::String("input") => return Ok(LineEndings::Convert),
+                AttrValue::False => return Ok(LineEndings::Keep),
+                AttrValue::String("auto") => return Ok(LineEndings::Guess),
+                _ => {}
             }
-            None => Ok(Compared::Same),
+        }
+        if let AttrValue::String("lf" | "crlf") = attribute("eol")? {
+            return Ok(LineEndings::Convert);
+        }
+        Ok(if converts_by_default(&self.repo.config()?) {
+            LineEndings::Guess
+        } else {
+            LineEndings::Keep
+        })
+    }
+
+    fn is_staged_with_crlf(&self, path: &str) -> Result<bool, git2::Error> {
+        let Some(entry) = self.repo.index()?.get_path(Path::new(path), 0) else {
+            return Ok(false);
+        };
+        let blob = self.repo.find_blob(entry.id)?;
+        Ok(has_crlf(blob.content()) && !looks_binary(blob.content()))
+    }
+}
+
+enum LineEndings {
+    Keep,
+    Convert,
+    /// Convert if it looks like text.
+    Guess,
+}
+
+fn converts_by_default(config: &Config) -> bool {
+    match config.get_string("core.autocrlf") {
+        Ok(value) => value == "input" || Config::parse_bool(value).unwrap_or(false),
+        // Git for Windows always sets it, in a file of its own. If there is no value, that
+        // file was not found, which happens with some ways of installing git.
+        Err(_) => cfg!(windows),
+    }
+}
+
+fn has_crlf(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|pair| pair == b"\r\n")
+}
+
+fn without_crlf(bytes: &[u8]) -> Vec<u8> {
+    let mut rest = bytes.iter().copied().peekable();
+    let mut kept = Vec::with_capacity(bytes.len());
+    while let Some(byte) = rest.next() {
+        if byte != b'\r' || rest.peek() != Some(&b'\n') {
+            kept.push(byte);
         }
     }
+    kept
+}
+
+/// The guess git makes before it converts line endings. Stricter than the one for a diff.
+fn looks_binary(bytes: &[u8]) -> bool {
+    // An end-of-file mark of DOS does not count.
+    let bytes = bytes.strip_suffix(b"\x1a").unwrap_or(bytes);
+    let (mut printable, mut others) = (0, 0);
+    for (i, byte) in bytes.iter().enumerate() {
+        match byte {
+            0 => return true,
+            b'\r' if bytes.get(i + 1) != Some(&b'\n') => return true,
+            b'\r' | b'\n' => {}
+            0x08 | b'\t' | 0x1b | 0x0c => printable += 1,
+            0x01..=0x1f | 0x7f => others += 1,
+            _ => printable += 1,
+        }
+    }
+    printable / 128 < others
 }
 
 fn diff_options() -> DiffOptions {
@@ -360,8 +496,6 @@ pub(crate) struct Comparer<'a> {
 enum Compared {
     Same,
     Binary,
-    /// A file has become a link or the other way round. Git leaves the lines out.
-    Typechange,
     Changed {
         hunks: Vec<Vec<DiffLine>>,
         added: usize,
@@ -433,7 +567,7 @@ impl<'a> Comparer<'a> {
         let git_folder = match self.git_folders.get(folder) {
             Some(known) => known.clone(),
             None => {
-                let found = find_git_folder(folder)?;
+                let found = self.baseline.find_git_folder(folder)?;
                 self.git_folders.insert(folder.to_path_buf(), found.clone());
                 found
             }
@@ -479,50 +613,47 @@ fn compare_in_repo(
         }));
     }
 
-    let old_size = match &old {
-        Some(old) => repo.repo.odb()?.read_header(old.id)?.0,
-        None => 0,
+    let too_large = Ok(no_diff("This file is larger than 2 MB."));
+    if let Some(old) = &old {
+        if repo.repo.odb()?.read_header(old.id)?.0 > MAX_FILE_BYTES {
+            return too_large;
+        }
+    }
+    let new = match on_disk {
+        Some(metadata) => read_content(path, metadata)?,
+        None => None,
     };
-    let new_size = on_disk.map_or(0, Metadata::len);
-    if old_size > MAX_FILE_BYTES || new_size > MAX_FILE_BYTES as u64 {
-        return Ok(no_diff("This file is larger than 2 MB."));
+    if new.as_ref().is_some_and(|new| new.len() > MAX_FILE_BYTES) {
+        return too_large;
     }
 
-    let (compared, if_same) = match (&old, on_disk) {
+    let is_same = old.is_some() == new.is_some();
+    let (compared, if_same) = match (&old, new) {
         // Created since, and deleted again.
-        (None, None) => {
-            return Ok(FileDiff::None {
-                reason: "This file no longer exists.".to_string(),
-                is_same: true,
-            })
-        }
-        // Not left to git, which does not show the lines of an ignored file.
-        (None, Some(metadata)) => {
-            let content = read_content(path, metadata)?;
-            let compared = diff_buffers(&[], &content, max_lines)?;
-            (compared, "This new file is empty.")
-        }
+        (None, None) => (Compared::Same, "This file no longer exists."),
+        (None, Some(new)) => (
+            read_patch(
+                &Patch::from_buffers(&[], None, &new, None, Some(&mut diff_options()))?,
+                max_lines,
+            )?,
+            "This new file is empty.",
+        ),
         (Some(old), None) => (
-            repo.diff_as_git(old, max_lines)?,
+            repo.diff(old, &[], max_lines)?,
             "This file was empty and is now deleted.",
         ),
-        (Some(old), Some(metadata)) => {
-            let mut compared = repo.diff_as_git(old, max_lines)?;
-            let is_other_type = matches!(compared, Compared::Typechange);
-            let is_text = matches!(compared, Compared::Changed { .. });
-            if is_other_type || (is_text && repo.lacks_git_settings()) {
-                let before = repo.repo.find_blob(old.id)?;
-                let content = read_content(path, metadata)?;
-                compared = diff_across_line_endings(before.content(), content, max_lines)?;
+        (Some(old), Some(mut new)) => {
+            if on_disk.is_some_and(Metadata::is_file) {
+                new = repo.stored_form(&old.path, new)?;
             }
-            (compared, "Nothing changed.")
+            (repo.diff(old, &new, max_lines)?, "Nothing changed.")
         }
     };
     Ok(match compared {
-        Compared::Same | Compared::Typechange => FileDiff::None {
+        Compared::Same => FileDiff::None {
             reason: if_same.to_string(),
             // An empty file that is new or deleted has no lines, but it is a change.
-            is_same: old.is_some() && on_disk.is_some(),
+            is_same,
         },
         Compared::Binary => no_diff("This is a binary file."),
         Compared::Changed {
@@ -547,41 +678,30 @@ fn no_diff(reason: &str) -> FileDiff {
     }
 }
 
-/// For a link, that is where it points, as in git. The link is never followed.
-fn read_content(path: &Path, metadata: &Metadata) -> Result<Vec<u8>> {
+/// For a link, that is where it points, as in git. The link is never followed. Stops after
+/// one byte more than is allowed. None if the file has just been deleted.
+fn read_content(path: &Path, metadata: &Metadata) -> Result<Option<Vec<u8>>> {
     let content = if metadata.is_symlink() {
-        fs::read_link(path).map(|target| target.to_string_lossy().into_owned().into_bytes())
+        fs::read_link(path).map(|target| {
+            let target = target.to_string_lossy();
+            if cfg!(windows) {
+                target.replace('\\', "/").into_bytes()
+            } else {
+                target.into_owned().into_bytes()
+            }
+        })
     } else {
-        // It can grow while it is read.
+        // On Windows, this lets other programs write, rename and delete it meanwhile.
         let mut bytes = Vec::new();
         File::open(path)
-            .and_then(|file| file.take(MAX_FILE_BYTES as u64).read_to_end(&mut bytes))
+            .and_then(|file| file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
             .map(|_| bytes)
     };
-    content.map_err(|e| describe_io_error(&e, path))
-}
-
-fn diff_buffers(old: &[u8], new: &[u8], max_lines: usize) -> Result<Compared, git2::Error> {
-    let patch = Patch::from_buffers(old, None, new, None, Some(&mut diff_options()))?;
-    read_patch(&patch, max_lines)
-}
-
-/// Acts as if `core.autocrlf` is on, as it is by default in Git for Windows.
-fn diff_across_line_endings(
-    old: &[u8],
-    mut new: Vec<u8>,
-    max_lines: usize,
-) -> Result<Compared, git2::Error> {
-    let has_crlf = |bytes: &[u8]| bytes.windows(2).any(|pair| pair == b"\r\n");
-    if !has_crlf(old) && has_crlf(&new) {
-        let mut rest = std::mem::take(&mut new).into_iter().peekable();
-        while let Some(byte) = rest.next() {
-            if byte != b'\r' || rest.peek() != Some(&b'\n') {
-                new.push(byte);
-            }
-        }
+    match content {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if is_missing(&e) => Ok(None),
+        Err(e) => Err(describe_io_error(&e, path)),
     }
-    diff_buffers(old, &new, max_lines)
 }
 
 fn read_patch(patch: &Patch, max_lines: usize) -> Result<Compared, git2::Error> {
@@ -679,7 +799,15 @@ pub(crate) mod tests {
                 project.write(name, content);
             }
             project.commit();
-            project
+            project.starting_now()
+        }
+
+        /// With a new baseline, so whatever is there counts as there before.
+        fn starting_now(self) -> Self {
+            Self {
+                baseline: Baseline::default(),
+                ..self
+            }
         }
 
         fn write(&self, name: &str, content: impl AsRef<[u8]>) {
@@ -1009,14 +1137,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_repo_in_the_place_of_another_is_pinned_anew() {
+    fn a_repo_in_the_place_of_another_is_new() {
         let project = Project::with(&[("a.txt", "one\n")]);
         project.baseline.pin_repo_at(&project.root);
+        // More than the clock of a disk is off by.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         fs::rename(project.root.join(".git"), project.root.join("old")).unwrap();
         init(&project.root);
         project.write("a.txt", "two\n");
         project.commit();
-        assert_eq!(project.reason("a.txt"), "Nothing changed.");
+        assert_eq!(project.counts("a.txt"), Some((1, 0)));
     }
 
     #[test]
@@ -1024,16 +1154,17 @@ pub(crate) mod tests {
         // The opened folder is inside one repo and has another below it.
         let outer = Project::with(&[("app/a.txt", "one\n"), (".gitignore", "nested\n")]);
         let adapter = FilesystemAdapter::new(outer.root.join("app"));
-        let app = Project {
+        let mut app = Project {
             root: PathBuf::from(adapter.root().unwrap().id),
             adapter,
             baseline: Baseline::default(),
             _dir: tempdir().unwrap(),
         };
-        app.baseline.pin_repo_at(&app.root);
         app.write("nested/b.txt", "one\n");
         let nested = init(&app.root.join("nested"));
         let nested_commit = commit_all(&nested);
+        app.baseline = Baseline::default();
+        app.baseline.pin_repo_at(&app.root);
         app.write("nested/b.txt", "two\n");
         app.baseline.pin_repo_of(&app.root.join("nested/b.txt"));
         commit_all(&nested);
@@ -1066,6 +1197,7 @@ pub(crate) mod tests {
         let project = Project::with(&[("a.txt", "one\n")]);
         project.write("module/b.txt", "one\n");
         commit_all(&init(&project.root.join("module")));
+        let project = project.starting_now();
         // Adds the module as a commit, as `git submodule add` does.
         let repo = project.repo();
         let mut index = repo.index().unwrap();
@@ -1213,28 +1345,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn line_endings_are_ignored_when_the_settings_of_git_are_missing() {
-        let count = |old: &str, new: &str| {
-            let compared = diff_across_line_endings(old.as_bytes(), new.into(), MAX_LINES);
-            match compared.unwrap() {
-                Compared::Changed { added, removed, .. } => Some((added, removed)),
-                _ => None,
-            }
-        };
-        assert_eq!(count("a\nb\n", "a\r\nb\r\n"), None);
-        assert_eq!(count("a\nb\n", "a\r\nc\r\n"), Some((1, 1)));
-        assert_eq!(count("a\r\nb\r\n", "a\r\nb\r\n"), None);
-        assert_eq!(count("a\r\nb\r\n", "a\r\nc\r\n"), Some((1, 1)));
-        assert_eq!(count("a\nb\n", "a\r\nb\rc\r\n"), Some((1, 1)));
-    }
-
-    #[test]
     fn names_can_differ_in_case_where_the_disk_allows_it() {
         let project = Project::with(&[("Docs/Readme.md", "one\n")]);
         let mut config = project.repo().config().unwrap();
         for (ignores_case, expected) in [(true, Some("Docs/Readme.md")), (false, None)] {
             config.set_bool("core.ignorecase", ignores_case).unwrap();
-            let git_folder = find_git_folder(&project.root).unwrap().unwrap();
+            let git_folder = project.baseline.find_git_folder(&project.root);
+            let git_folder = git_folder.unwrap().unwrap();
             let repo = BaseRepo::open(&project.root, git_folder, &project.baseline);
             let found = repo.unwrap().unwrap().find(Path::new("docs/README.md"));
             let path = found.unwrap().map(|file| file.path);
@@ -1296,6 +1413,7 @@ pub(crate) mod tests {
         let project = Project::with(&[("a.txt", "one\n"), ("same.txt", "one\n")]);
         project.write("nested/b.txt", "one\n");
         commit_all(&init(&project.root.join("nested")));
+        let project = project.starting_now();
         // Not a repo that can be opened.
         project.write("broken/.git", "gitdir: nowhere\n");
         project.write("broken/c.txt", "one\n");
@@ -1325,6 +1443,117 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(comparer.repos.len(), 2);
+    }
+
+    #[test]
+    fn a_watch_can_keep_the_baseline_or_start_over() {
+        let project = Project::with(&[("a.txt", "one\n")]);
+        let baselines = Baselines::default();
+        let count = |project: &Project| {
+            let baseline = baselines.current();
+            let mut comparer = Comparer::new(&project.adapter, &baseline);
+            count_of(&comparer.compare(&project.id("a.txt"), MAX_LINES).unwrap())
+        };
+        let start = |watch_id, keep| {
+            let baseline = baselines.for_watch(keep);
+            baseline.pin_repo_at(&project.root);
+            baselines.replace(watch_id, baseline);
+        };
+        // Nothing to keep yet, so this one pins.
+        start(1, true);
+        project.write("a.txt", "two\n");
+        project.commit();
+        assert_eq!(count(&project), Some((1, 1)));
+        start(2, true);
+        assert_eq!(count(&project), Some((1, 1)));
+        start(3, false);
+        assert_eq!(count(&project), None);
+    }
+
+    #[test]
+    fn a_repo_made_since_is_compared_with_nothing() {
+        // Without a repo when watching starts. The agent makes one and commits everything.
+        let project = Project::bare();
+        project.write("before.txt", "one\n");
+        project.baseline.pin_repo_at(&project.root);
+        project.write("a.txt", "one\ntwo\n");
+        init(&project.root);
+        project.commit();
+        project.write("a.txt", "one\ntwo\nthree\n");
+        project.commit();
+        let FileDiff::Diff { added, base, .. } = project.diff("a.txt") else {
+            panic!("no diff: {:?}", project.diff("a.txt"));
+        };
+        assert_eq!((added, base.as_str()), (3, EMPTY_TREE));
+        // Nothing tells how it was before.
+        assert_eq!(project.counts("before.txt"), Some((1, 0)));
+
+        // The same in a folder below, known from the first edit there.
+        let project = Project::bare();
+        project.baseline.pin_repo_at(&project.root);
+        project.write("app/src/a.txt", "one\n");
+        project
+            .baseline
+            .pin_repo_of(&project.root.join("app/src/a.txt"));
+        commit_all(&init(&project.root.join("app")));
+        assert_eq!(project.counts("app/src/a.txt"), Some((1, 0)));
+    }
+
+    /// Nothing was seen of the folder before the repo was complete, as with `git clone`.
+    #[test]
+    fn a_repo_that_arrives_whole_is_new() {
+        let project = Project::bare();
+        fs::create_dir(project.root.join("old")).unwrap();
+        project.write("old/a.txt", "one\n");
+        commit_all(&init(&project.root.join("old")));
+        // More than the clock of a disk is off by.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let project = project.starting_now();
+        project.baseline.pin_repo_at(&project.root);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        project.write("new/a.txt", "one\n");
+        commit_all(&init(&project.root.join("new")));
+        assert_eq!(project.counts("new/a.txt"), Some((1, 0)));
+        // One that was there is compared with its last commit.
+        assert_eq!(project.reason("old/a.txt"), "Nothing changed.");
+        // A second folder of a repo that was there is no new repo.
+        let repo = Repository::open(project.root.join("old")).unwrap();
+        repo.worktree("tree", &project.root.join("tree"), None)
+            .unwrap();
+        project
+            .baseline
+            .pin_repo_of(&project.root.join("tree/a.txt"));
+        project.write("tree/a.txt", "two\n");
+        assert_eq!(project.counts("tree/a.txt"), Some((1, 1)));
+    }
+
+    /// Reading must survive a file that shrinks, and never stand in the way of a save.
+    #[test]
+    fn files_can_be_saved_while_they_are_compared() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let text = |lines| numbered(0..lines);
+        let project = Project::with(&[("a.txt", &text(20_000)), ("b.txt", &text(20_000))]);
+        project.baseline.pin_repo_at(&project.root);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 0..600 {
+                    // Cut short and written again, and replaced as a whole.
+                    let content = format!("{i}\n{}", text(20_000 - i % 7 * 3000));
+                    fs::write(project.root.join("a.txt"), &content).expect("could not save");
+                    fs::write(project.root.join("b.tmp"), &content).unwrap();
+                    fs::rename(project.root.join("b.tmp"), project.root.join("b.txt"))
+                        .expect("could not replace");
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            while !done.load(Ordering::SeqCst) {
+                for name in ["a.txt", "b.txt"] {
+                    project.try_diff(name).expect("could not compare");
+                }
+            }
+        });
+        assert!(project.counts("a.txt").is_some());
     }
 
     /// The recap leaves out the first group and lists the second without a count.
@@ -1434,11 +1663,17 @@ pub(crate) mod tests {
             }
         }
 
-        let Some(expected) = git(&project.root, &["diff", "--numstat", &base]) else {
+        assert!(assert_counts_equal_git(&project, &names, &base) > 40);
+    }
+
+    /// Returns how many files have a count, or `usize::MAX` if git is not installed.
+    fn assert_counts_equal_git(project: &Project, names: &[String], base: &str) -> usize {
+        let Some(expected) = git(&project.root, &["diff", "--numstat", base]) else {
             eprintln!("skipped: git is not installed");
-            return;
+            return usize::MAX;
         };
-        let mut expected: Vec<&str> = expected.lines().collect();
+        // Git writes "-" for the lines of a binary file.
+        let mut expected: Vec<&str> = expected.lines().filter(|l| !l.starts_with('-')).collect();
         let ids: Vec<String> = names.iter().map(|name| project.id(name)).collect();
         let counts = Comparer::new(&project.adapter, &project.baseline).count(&ids);
         let mut ours: Vec<String> = names
@@ -1452,7 +1687,64 @@ pub(crate) mod tests {
             .collect();
         expected.sort_unstable();
         ours.sort_unstable();
-        assert!(ours.len() > 40);
         assert_eq!(ours, expected);
+        ours.len()
+    }
+
+    /// Every kind of line ending before and after, under every rule for them.
+    #[test]
+    fn line_endings_are_counted_as_git_does() {
+        let contents = [
+            "a\nb\nc\n",
+            "a\r\nb\r\nc\r\n",
+            "a\r\nb\nc\r\n",
+            "a\nB\nc\n",
+            "a\r\nB\r\nc\r\n",
+            "a\r\nb\rx\r\nc\r\n",
+            "a\r\nb\r\nc",
+            "a\r\nb\r\nc\r\n\x1a",
+            "a\r\n\x01\x02\r\nc\r\n",
+            "a\r\nb\0\r\n",
+        ];
+        let rules = [
+            "",
+            "text",
+            "-text",
+            "text=auto",
+            "eol=lf",
+            "eol=crlf",
+            "text=auto eol=crlf",
+            "text eol=lf",
+            "crlf",
+            "-crlf",
+            "binary",
+        ];
+        for autocrlf in ["false", "true", "input"] {
+            let project = Project::bare();
+            let repo = init(&project.root);
+            let mut names = Vec::new();
+            let mut attributes = String::new();
+            for (rule_number, rule) in rules.iter().enumerate() {
+                attributes += &format!("r{rule_number}/* {rule}\n");
+                for (i, before) in contents.iter().enumerate() {
+                    for j in 0..contents.len() {
+                        let name = format!("r{rule_number}/{i}-{j}.txt");
+                        project.write(&name, before);
+                        names.push(name);
+                    }
+                }
+            }
+            // Stored exactly as written, whatever the rules are.
+            let base = project.commit().to_string();
+            project.write(".gitattributes", attributes);
+            let mut config = repo.config().unwrap();
+            config.set_str("core.autocrlf", autocrlf).unwrap();
+            let project = project.starting_now();
+            for name in &names {
+                let after = name.rsplit(['-', '.']).nth(1).unwrap();
+                project.write(name, contents[after.parse::<usize>().unwrap()]);
+            }
+            assert!(assert_counts_equal_git(&project, &names, &base) > 300);
+        }
     }
 }

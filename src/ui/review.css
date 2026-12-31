@@ -150,8 +150,12 @@
   color: var(--dim);
 }
 
-.activity .age {
+.activity .age,
+.activity li .line-count {
   justify-self: end;
+}
+
+.activity .age {
   font-size: 0.9rem;
   color: var(--dim);
 }
@@ -168,28 +172,75 @@
 
 .activity header {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  align-items: baseline;
   justify-content: space-between;
-  padding: 0 1rem 0.25rem;
+  padding: 0 1rem 0.35rem;
 }
 
-.activity header h2 {
+.activity .total {
   padding: 0;
+  color: var(--light);
 }
 
-.activity header button {
-  padding: 0.2rem 0.6rem;
+.activity .quiet {
+  padding: 0;
+  font-size: 0.9rem;
+  color: var(--dim);
+  background: none;
+  border: 0;
 }
 
-.activity .total,
-.activity .cut {
+.activity .quiet:hover {
+  color: var(--cyan);
+}
+
+.activity .waiting {
+  padding: 0 1rem;
+  color: var(--dim);
+}
+
+.activity .note,
+.activity .review {
   padding: 0 1rem 0.5rem;
 }
 
+.activity .review button {
+  padding: 0.2rem 0.6rem;
+}
+
+.activity .note,
 .activity .cut {
   font-size: 0.9rem;
   line-height: 1.3;
   color: var(--dim);
+}
+
+.activity .cut {
+  flex-basis: 100%;
+}
+
+.activity .question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0 1rem 0.6rem;
+}
+
+.activity .question p {
+  flex-basis: 100%;
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+
+.activity .question button {
+  padding: 0.2rem 0.6rem;
+}
+
+/* Gets the focus only when what had it is gone. */
+.activity:focus {
+  outline: none;
 }
 
 .activity li button[aria-current] {

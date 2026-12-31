@@ -7,9 +7,9 @@
 import { create } from 'zustand';
 import { adapter } from '../adapters';
 import { delay } from '../animation/tween-manager';
-import { isChanged, stopFollowing, useActivity } from './activity';
+import { isChanged, startOver, stopFollowing, useActivity } from './activity';
 import type { RecentEdit } from './activity';
-import { focusNode, travelTo, untilIdle } from './navigation';
+import { focusNode, travelTo, untilFree } from './navigation';
 import { baseName, parentPath } from './paths';
 import { levelOf, nodeOf, reachFolder } from './search-index';
 import { useAtlasStore } from './store';
@@ -17,22 +17,36 @@ import type { Node } from './types';
 import { unlisted } from './types';
 
 interface ReviewState {
-  /** In the order they are shown. Files edited later are added at the end. Empty: no review. */
+  /**
+   * In the order they are shown. Files edited later are added at the end. Kept when the panel
+   * is closed halfway, so the review can go on from there. Empty: no review.
+   */
   files: string[];
   index: number;
-  /** Next was asked for at the last file. */
-  atEnd: boolean;
+  /** The panel shows the file at `index`. */
+  open: boolean;
+  /** Files looked at in a review, with the `seq` of their last edit at that time. */
+  seen: ReadonlyMap<string, number>;
 }
 
-const NO_REVIEW: ReviewState = { files: [], index: 0, atEnd: false };
+const NO_REVIEW: ReviewState = { files: [], index: 0, open: false, seen: new Map() };
 /** A new file needs a moment to show up in its folder. */
 const APPEAR_MS = 2500;
+/** A folder that takes longer to read, such as one on a lost drive, is not waited for. */
+const READ_MS = 5000;
+/** Next becomes Done at the last file. Pressing it fast should not run past the end. */
+const FINISH_MS = 600;
 
 export const useReview = create<ReviewState>(() => NO_REVIEW);
 
-/** The file under review, if there is a review. */
+/** The file under review, while a review is open. */
 export function reviewed(s: ReviewState): string | null {
-  return s.files[s.index] ?? null;
+  return s.open ? (s.files[s.index] ?? null) : null;
+}
+
+/** It was looked at, and has not been edited since. */
+export function isSeen(seen: ReviewState['seen'], edit: RecentEdit): boolean {
+  return (seen.get(edit.id) ?? -1) >= edit.seq;
 }
 
 const current = () => reviewed(useReview.getState());
@@ -51,50 +65,89 @@ function compareNames(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true }) || (a < b ? -1 : Number(a > b));
 }
 
-/** Changed files, in the order they are read. */
+/** Changed files not looked at yet, in the order they are read. */
 function toReview(): string[] {
   const { edits, counts } = useActivity.getState();
+  const { seen } = useReview.getState();
   return edits
-    .filter((e) => isChanged(e, counts.get(e.id)))
+    .filter((e) => isChanged(e, counts.get(e.id)) && !isSeen(seen, e))
     .map((e) => e.id)
     .sort(byPlace);
 }
 
+/** Start with everything not looked at yet, or go on with a review that was closed halfway. */
 export function startReview(): void {
-  const files = toReview();
-  if (files.length === 0) return;
+  const { files, index } = useReview.getState();
+  if (files.length > 0) {
+    reviewAt(index);
+    return;
+  }
+  const next = toReview();
+  if (next.length === 0) return;
+  useReview.setState({ files: next });
+  reviewAt(0);
+}
+
+let steppedAt = -Infinity;
+
+function reviewAt(index: number): void {
+  steppedAt = performance.now();
   stopFollowing();
-  useReview.setState({ files, index: 0, atEnd: false });
-  void goTo(files[0]);
+  useReview.setState({ index, open: true });
+  markSeen();
+  void goTo(useReview.getState().files[index]);
+}
+
+function markSeen(): void {
+  const file = current();
+  if (!file) return;
+  const { seen } = useReview.getState();
+  const seq = lastEdit(file)?.seq ?? 0;
+  if (seen.get(file) !== seq) useReview.setState({ seen: new Map(seen).set(file, seq) });
 }
 
 export function stepReview(by: 1 | -1): void {
-  const { files, index } = useReview.getState();
+  const { files, index, open } = useReview.getState();
   const next = index + by;
-  if (files.length === 0 || next < 0) return;
-  if (next === files.length) {
-    useReview.setState({ atEnd: true });
+  if (!open || next < 0) return;
+  if (next < files.length) reviewAt(next);
+  else if (performance.now() - steppedAt > FINISH_MS) {
+    useReview.setState({ files: [] });
+    closeFile();
+  }
+}
+
+/** Stop moving, and close the review. It can go on later, unless all of it was seen. */
+function leaveReview(): void {
+  wanted = null;
+  const { files, seen, open } = useReview.getState();
+  if (!open) return;
+  const isDone = files.every((id) => seen.has(id));
+  useReview.setState(isDone ? { files: [], index: 0, open: false } : { open: false });
+}
+
+/** Open a file of the list. A review that has it goes on from there. */
+export function showFile(id: string): void {
+  const { files, open } = useReview.getState();
+  const index = open ? files.indexOf(id) : -1;
+  if (index >= 0) {
+    reviewAt(index);
     return;
   }
-  useReview.setState({ index: next, atEnd: false });
-  void goTo(files[next]);
-}
-
-/** Stop reviewing, and stop moving. The panel stays as it is. */
-function endReview(): void {
-  wanted = null;
-  if (current()) useReview.setState(NO_REVIEW);
-}
-
-/** Open one edited file, wherever it is. */
-export function showFile(id: string): void {
   stopFollowing();
-  endReview();
+  leaveReview();
   void goTo(id);
 }
 
+/** Clear the list between two tasks. Its files are closed with it. */
+export function forgetEdits(): void {
+  const { detailNode } = useAtlasStore.getState();
+  if (current() || (detailNode && lastEdit(detailNode.id))) closeFile();
+  startOver();
+}
+
 export function closeFile(): void {
-  endReview();
+  leaveReview();
   const store = useAtlasStore.getState();
   store.setDetail(null);
   store.setSelected(null);
@@ -118,16 +171,27 @@ async function goTo(id: string): Promise<void> {
   }
 }
 
+/** Read the folders on the way to a file, but give up when it takes too long. */
+async function reach(folder: string, still: () => boolean): Promise<void> {
+  const since = performance.now();
+  let isDone = false;
+  const reading = reachFolder(folder).then(() => {
+    isDone = true;
+  });
+  while (!isDone && still() && performance.now() - since < READ_MS) {
+    await Promise.race([reading, delay(50)]);
+  }
+}
+
 async function move(id: string, still: () => boolean): Promise<void> {
   const folder = parentPath(id);
-  await reachFolder(folder);
-  while (still() && !nodeOf(id) && mayAppear(id)) {
+  await reach(folder, still);
+  while (still() && levelOf(folder) && !nodeOf(id) && mayAppear(id)) {
     await delay(100);
-    await reachFolder(folder);
+    await reach(folder, still);
   }
-  // Follow may be in the middle of a move.
-  await untilIdle();
-  if (!still()) return;
+  // Follow may be in the middle of a move, or a folder may be opening.
+  if (!(await untilFree(still)) || !still()) return;
 
   const store = useAtlasStore.getState();
   const node = nodeOf(id);
@@ -152,6 +216,9 @@ async function move(id: string, still: () => boolean): Promise<void> {
   while (!levelOf(parentPath(inside)) && parentPath(inside) !== inside) inside = parentPath(inside);
   if (store.currentRoot?.id !== parentPath(inside)) await travelTo(inside, { still, cut: true });
   if (!still()) return;
+  if (inside !== id && lastEdit(id)?.kind !== 'removed') {
+    store.notify(`Can't open ${baseName(folder)}.`);
+  }
   store.setSelected(null);
   store.setDetail(unlistedFile(id));
 }
@@ -176,21 +243,23 @@ export function unlistedFile(id: string): Node {
   });
 }
 
-/** Files edited during the review go at the end, so the position never jumps. */
+/** Files edited after the review began go at the end, so the position never jumps. */
 function addLaterFiles(): void {
   const { files } = useReview.getState();
   const known = new Set(files);
   const later = toReview().filter((id) => !known.has(id));
-  if (later.length > 0) useReview.setState({ files: [...files, ...later], atEnd: false });
+  if (later.length > 0) useReview.setState({ files: [...files, ...later] });
 }
 
-/** Ends the review once something else is opened, and keeps it up to date until then. */
+/** Closes the review once something else is opened, and keeps it up to date. */
 export function watchReview(): () => void {
   const stopStore = useAtlasStore.subscribe((s, before) => {
     if (s.detailNode === before.detailNode) return;
     const file = current();
     if (s.detailNode) {
-      if (s.detailNode.id !== file && s.detailNode.id !== moving) endReview();
+      const { id } = s.detailNode;
+      // The same file with a new size or date is not another file.
+      if (id !== before.detailNode?.id && id !== file && id !== moving) leaveReview();
       return;
     }
     const left = before.currentRoot;
@@ -204,12 +273,18 @@ export function watchReview(): () => void {
         return;
       }
     }
-    endReview();
+    leaveReview();
   });
   const stopActivity = useActivity.subscribe((s, before) => {
-    if (!current()) return;
-    if (s.edits.length === 0 || (s.following && !before.following)) endReview();
-    else if (s.edits !== before.edits || s.counts !== before.counts) addLaterFiles();
+    if (s.edits.length === 0 && before.edits.length > 0) {
+      leaveReview();
+      useReview.setState(NO_REVIEW);
+      return;
+    }
+    if (s.following && !before.following) leaveReview();
+    if (s.edits !== before.edits) markSeen();
+    if (useReview.getState().files.length === 0) return;
+    if (s.edits !== before.edits || s.counts !== before.counts) addLaterFiles();
   });
   return () => {
     stopStore();

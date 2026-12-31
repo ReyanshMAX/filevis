@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { adapter } from '../adapters';
 import type { FileDiff, NodePreview } from '../adapters/adapter';
 import { useHands } from '../input/hands/tracker';
 import { isTyping } from '../input/is-typing';
-import { reserve } from '../scene/viewport';
 import { useActivity } from '../state/activity';
 import { FILE_MANAGER, isOpenable, openInApp, reveal } from '../state/open-externally';
 import { baseName } from '../state/paths';
@@ -22,6 +21,7 @@ import { isUnlisted, metaNumber } from '../state/types';
 import type { Node } from '../state/types';
 import { Baseline, Diff, LineCount } from './Diff';
 import { formatAge, formatBytes } from './format';
+import { useReserve } from './use-reserve';
 import './review.css';
 
 export function Detail() {
@@ -63,24 +63,7 @@ function Panel({ node, folder, inReview }: PanelProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Keep the scene out from under the panel.
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    let free = () => {};
-    const update = () => {
-      free = reserve('detail', 'right', window.innerWidth - el.getBoundingClientRect().left);
-    };
-    update();
-    const resized = new ResizeObserver(update);
-    resized.observe(el);
-    window.addEventListener('resize', update);
-    return () => {
-      resized.disconnect();
-      window.removeEventListener('resize', update);
-      free();
-    };
-  }, []);
+  useReserve(panel, 'detail', 'right');
 
   return (
     <aside
@@ -104,7 +87,7 @@ function Panel({ node, folder, inReview }: PanelProps) {
 function ReviewBar() {
   const index = useReview((s) => s.index);
   const total = useReview((s) => s.files.length);
-  const atEnd = useReview((s) => s.atEnd);
+  const isLast = index === total - 1;
   const next = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -132,15 +115,13 @@ function ReviewBar() {
       </button>
       <button
         ref={next}
-        title="Next file. Key: N"
-        aria-disabled={atEnd}
+        title={isLast ? 'Finish the review. Key: N' : 'Next file. Key: N'}
         onClick={() => stepReview(1)}
       >
-        Next
+        {isLast ? 'Done' : 'Next'}
       </button>
       <span>
         {index + 1} of {total}
-        {atEnd && '. That was the last file.'}
       </span>
     </div>
   );
@@ -217,13 +198,14 @@ function FileDetails({ node, folder, changesFirst }: FileDetailsProps) {
   const byHand = useHands((s) => s.status === 'on') && node.node_type === 'file';
   const aimed = useAtlasStore((s) => s.hoveredId === node.id) && byHand;
   const editSeq = useActivity((s) => s.edits.find((e) => e.id === node.id)?.seq);
+  const watch = useActivity((s) => s.watch);
   const edit = lastEdit(node.id);
   const size = metaNumber(node, 'size');
   const modified = metaNumber(node, 'modified') ?? metaNumber(node, 'timestamp');
   const deleted = hasViews && (edit ? edit.kind === 'removed' : isUnlisted(node));
 
   // Read again after an edit. The new size and time can arrive later than the edit itself.
-  const version = `${editSeq} ${size} ${modified}`;
+  const version = `${watch} ${editSeq} ${size} ${modified}`;
   const preview = useAnswer(() => readPreview(node.id), version, view === 'file' && !deleted);
   const diff = useAnswer(
     () => readDiff(node.id),

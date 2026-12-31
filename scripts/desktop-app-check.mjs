@@ -57,6 +57,8 @@ const UI = {
   lineText: 'td:last-child',
   /** Said below a diff. */
   includesEarlierWork: /uncommitted|not committed/i,
+  /** Said below a diff in a repository that was made or cloned since. */
+  noCommits: /had no commits when Atlas started watching/,
   leader: '.leader polyline',
   liveEdits: /^Live edits on/,
 };
@@ -719,7 +721,8 @@ async function review(baselines) {
   // What the backend answers, line by line with line numbers.
   const differs = [];
   for (const name of changed.filter((n) => !n.endsWith('.bin'))) {
-    const diff = await backend('diff_file', { id: file(name) });
+    // The project is the first folder that this run of the app opened.
+    const diff = await backend('diff_file', { source: 1, id: file(name) });
     if (!same(linesOf(diff), expected[name].lines)) {
       differs.push({ name, app: linesOf(diff), git: expected[name].lines });
     }
@@ -770,6 +773,70 @@ async function review(baselines) {
     await settles(async () => UI.includesEarlierWork.test(await panelText())),
     await panelText()
   );
+}
+
+/** A folder without git. The agent makes the repository and commits all its work. */
+async function ownRepository() {
+  const bench = path.join(temp, 'bench');
+  const at = (name) => path.join(bench, name);
+  fs.mkdirSync(bench);
+  fs.writeFileSync(at('ideas.md'), 'Warm light\n');
+  await openByPath(bench);
+  await until('the watcher to report', async () => {
+    fs.writeFileSync(at('probe.txt'), `${Date.now()}\n`);
+    return Object.keys(await recap()).length > 0;
+  });
+
+  fs.writeFileSync(at('main.py'), 'print("on")\n');
+  await settles(async () => at('main.py') in (await recap()));
+  git(bench, ['init', '-q', '-b', 'main']);
+  commit(bench, 'Start');
+  fs.writeFileSync(at('main.py'), 'print("on")\nprint("off")\n');
+  fs.writeFileSync(at('dim.py'), 'level = 1\n');
+  commit(bench, 'Dim');
+
+  const want = {
+    [at('main.py')]: { added: 2, removed: 0 },
+    [at('dim.py')]: { added: 1, removed: 0 },
+  };
+  const counted = async () => {
+    const listed = await recap();
+    return Object.keys(want).every((id) => same(listed[id], want[id]));
+  };
+  check('work committed to a repository it made is counted', await settles(counted), await recap());
+  await clickRow(UI.edits, at('main.py'));
+  const lines = ['+print("on")', '+print("off")'];
+  check(
+    'and shown',
+    await settles(async () => same(await linesOnScreen(), lines)),
+    await panelText()
+  );
+  const says = await panelText();
+  check('the panel says that there were no commits', UI.noCommits.test(says), says);
+  await shot('own-repository');
+
+  // Another folder and at once back again, faster than the first can open.
+  await click(UI.changeButton);
+  await until('the recent folders', () => find(UI.recent));
+  await inPage(
+    (rows, ...folders) => {
+      const all = [...document.querySelectorAll(rows)];
+      for (const folder of folders) all.find((row) => row.title === folder).click();
+    },
+    UI.recent,
+    project,
+    bench
+  );
+  await until('the start screen to close', async () => !(await find(UI.dialog)));
+  fs.writeFileSync(at('main.py'), 'print("on")\nprint("off")\nprint("dim")\n');
+  commit(bench, 'Dim more');
+  want[at('main.py')].added = 3;
+  check(
+    'changing folders and back at once keeps what it is compared with',
+    (await openFolder()) === 'bench' && (await settles(counted)),
+    [await openFolder(), await recap()]
+  );
+  await openByPath(project);
 }
 
 async function showOutline() {
@@ -962,6 +1029,7 @@ await part('1. The first run asks for a folder', firstRun);
 await quit().catch(() => {});
 await part('1. The next run opens it', secondRun);
 await part('2. Every change is listed and matches git diff', () => review(baselines));
+await part('2. A repository the agent makes itself', ownRepository);
 await part('3. The folder beside this one', outline);
 await part('4. The scene stays upright', upright);
 await part('5. Room for the panels', room);

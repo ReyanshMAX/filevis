@@ -23,7 +23,7 @@ use tauri::{ipc::Channel, State};
 
 use crate::adapters::filesystem::{has_hidden_attribute, require_folder, strip_verbatim};
 use crate::diff::Baseline;
-use crate::ipc::AdapterRegistry;
+use crate::ipc::Sources;
 
 /// A batch is sent once nothing has changed for this long...
 const QUIET: Duration = Duration::from_millis(150);
@@ -97,16 +97,18 @@ impl WatchRegistry {
 
 #[tauri::command]
 pub async fn watch_start(
-    adapters: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
     watches: State<'_, WatchRegistry>,
+    source: u64,
     root: String,
     on_edits: Channel<Vec<FileEdit>>,
+    keep_baseline: bool,
 ) -> Result<u64, String> {
     let id = watches.next_id();
-    let watch = adapters
-        .run_on_source(move |source| {
+    let watch = sources
+        .run(source, move |source| {
             let root = source.adapter.local_path(&root)?;
-            let baseline = Arc::new(Baseline::default());
+            let baseline = source.baselines.for_watch(keep_baseline);
             let watch = Watch::start(&root, baseline.clone(), move |edits| {
                 on_edits.send(edits).is_ok()
             })?;

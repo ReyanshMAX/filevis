@@ -160,11 +160,15 @@ pub(crate) fn is_missing(error: &io::Error) -> bool {
 }
 
 /// Removes the `\\?\` prefix that `canonicalize` adds on Windows.
-/// `\\?\UNC\server\share` becomes `\\server\share`. Forms that are only valid
+/// `\\?\UNC\server\share\a` becomes `\\server\share\a`. Forms that are only valid
 /// with the prefix, such as `\\?\Volume{...}`, are kept.
+///
+/// The top of a share always ends with a separator, like `C:\`. `parentPath` in
+/// `src/state/paths.ts` gives the same.
 pub(crate) fn strip_verbatim(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
+        let is_top = rest.matches('\\').count() == 1;
+        return format!(r"\\{rest}{}", if is_top { r"\" } else { "" });
     }
     match path.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
@@ -381,6 +385,9 @@ mod tests {
     fn strips_verbatim_prefix() {
         assert_eq!(strip_verbatim(r"\\?\C:\Users\me"), r"C:\Users\me");
         assert_eq!(strip_verbatim(r"\\?\UNC\nas\share\a"), r"\\nas\share\a");
+        for top in [r"\\?\UNC\nas\share", r"\\?\UNC\nas\share\"] {
+            assert_eq!(strip_verbatim(top), r"\\nas\share\");
+        }
         assert_eq!(strip_verbatim(r"\\nas\share\a"), r"\\nas\share\a");
         assert_eq!(strip_verbatim(r"\\?\Volume{0a}\x"), r"\\?\Volume{0a}\x");
         assert_eq!(strip_verbatim("/home/me"), "/home/me");

@@ -33,6 +33,11 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+async function sampleLevel(): Promise<Level> {
+  const root = await adapter.root();
+  return { root, ...(await adapter.listChildren(root.id)) };
+}
+
 type Loaded = 'done' | 'replaced' | { problem: Problem };
 
 async function load(requested: Source): Promise<Loaded> {
@@ -43,18 +48,18 @@ async function load(requested: Source): Promise<Loaded> {
   const store = useAtlasStore.getState();
   store.setStatus('loading');
   try {
-    await tauriAdapter?.open(source.type, source.path);
+    const opened = await tauriAdapter?.open(source.type, source.path);
+    const level = opened?.level ?? (await sampleLevel());
     if (id !== loadId) return 'replaced';
-    const root = await adapter.root();
-    const level: Level = { root, ...(await adapter.listChildren(root.id)) };
-    if (id !== loadId) return 'replaced';
+    // From here to `presentLevel` nothing waits, so what is asked is about what is on screen.
+    opened?.show();
     cancelTransitions();
     presentLevel(level, []);
     store.setPhase('idle');
     store.setStatus('ready');
     buildIndex(level);
     if (tauriAdapter) {
-      rememberSource(source, source.type === 'filesystem' ? root.id : source.path);
+      rememberSource(source, source.type === 'filesystem' ? level.root.id : source.path);
       hideStart();
     }
     return 'done';
@@ -202,6 +207,18 @@ export async function travelTo(id: string, travel: Travel): Promise<void> {
 /** A transition takes about a second. An open that hangs longer on a slow folder is given up. */
 const PATIENCE_MS = 900;
 
+/** Wait for a transition to end. False when `still` turned false in the meantime. */
+export async function untilFree(still: () => boolean): Promise<boolean> {
+  const since = performance.now();
+  while (useAtlasStore.getState().phase !== 'idle') {
+    const { phase } = useAtlasStore.getState();
+    if (phase === 'charging' && performance.now() - since > PATIENCE_MS) void closeTo();
+    await delay(50);
+    if (!still()) return false;
+  }
+  return true;
+}
+
 /**
  * Go to a node picked from a list, wherever it is in the opened tree: into a folder, or to
  * a file and its details. During a transition it waits its turn, and the last pick wins.
@@ -209,13 +226,7 @@ const PATIENCE_MS = 900;
 export async function goToNode(node: Node): Promise<void> {
   const mine = ++trip;
   const still = () => mine === trip;
-  const since = performance.now();
-  while (useAtlasStore.getState().phase !== 'idle') {
-    const { phase } = useAtlasStore.getState();
-    if (phase === 'charging' && performance.now() - since > PATIENCE_MS) void closeTo();
-    await delay(50);
-    if (!still()) return;
-  }
+  if (!(await untilFree(still))) return;
   if (isContainer(node)) await travelToFolder(node.id, { still, cut: reducedMotion() });
   else await focusNode(node);
 }

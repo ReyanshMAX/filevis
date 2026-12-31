@@ -33,10 +33,13 @@ export function isSameSource(a: Source, b: Source): boolean {
   return a.type === b.type && a.path === b.path;
 }
 
-/** What to open at the start. Null before the first folder was ever opened. */
+/** What to open at the start. Null before the user has chosen a folder. */
 export function savedSource(): Source | null {
   const saved = read(LAST_KEY);
-  return isSource(saved) ? toSource(saved) : null;
+  if (!isSource(saved)) return null;
+  // Versions without a list opened the home folder by themselves, and saved that.
+  if (saved.path === '' && localStorage.getItem(RECENT_KEY) === null) return null;
+  return toSource(saved);
 }
 
 /** Without a list yet, the last folder is the only one known. The home folder has its own button. */
@@ -62,10 +65,13 @@ function setRecent(sources: Source[]): void {
 export function rememberSource(asked: Source, path: string): void {
   const opened = { type: asked.type, path: asked.path === '' ? '' : path };
   localStorage.setItem(LAST_KEY, JSON.stringify(opened));
-  if (opened.path === '') return;
-  const others = useRecent
-    .getState()
-    .sources.filter((s) => !isSameSource(s, opened) && !isSameSource(s, asked));
+  const { sources } = useRecent.getState();
+  if (opened.path === '') {
+    // Saves the list even if it is empty: this home folder was asked for.
+    setRecent(sources);
+    return;
+  }
+  const others = sources.filter((s) => !isSameSource(s, opened) && !isSameSource(s, asked));
   setRecent([opened, ...others].slice(0, MAX_RECENT));
 }
 

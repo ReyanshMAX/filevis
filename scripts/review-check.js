@@ -61,7 +61,7 @@ async (page) => {
   };
   const st = () => page.evaluate(() => {
     const s = __atlas.store.getState(); const r = __atlas.review.useReview.getState(); const a = __atlas.activity.useActivity.getState();
-    return { root: s.currentRoot?.id, detail: s.detailNode?.id ?? null, selected: s.selectedId, phase: s.phase, following: a.following, edits: a.edits.length, files: r.files, index: r.index, panel: document.querySelector('.detail h2')?.innerText ?? null, position: document.querySelector('.review-bar span')?.innerText ?? null };
+    return { root: s.currentRoot?.id, detail: s.detailNode?.id ?? null, selected: s.selectedId, phase: s.phase, following: a.following, edits: a.edits.length, files: r.files, open: r.open, index: r.index, panel: document.querySelector('.detail h2')?.innerText ?? null, position: document.querySelector('.review-bar span')?.innerText ?? null };
   });
   const landed = (path) => until((id) => __atlas.store.getState().detailNode?.id === id && __atlas.store.getState().phase === 'idle', `${ROOT}/${path}`);
   /** How far the node is turned to the viewer, from -1 to 1. The view tilts only so far, so not always 1. */
@@ -69,7 +69,7 @@ async (page) => {
 
   // The recap.
   await load();
-  check('no list before the first edit', (await page.locator('.activity').count()) === 0);
+  check('before the first edit it says that it is watching', (await text('.activity')) === 'Watching lamp. Files that change will appear here.' && (await page.locator('.activity li, .activity button').count()) === 0, await text('.activity'));
   await page.evaluate(() => { __diff('src/light/dim.ts', 12, 3); __diff('src/ui/panel.ts', 100, 30); __diff('src/ui/button.ts', 0, 1); __diff('src/light/glow.ts', 8, 0); __diff('src/settings.ts', 1, 1); });
   for (const [path, kind] of [['src/light/dim.ts'], ['src/ui/panel.ts'], ['src/ui/button.ts', 'removed'], ['src/light/glow.ts', 'created'], ['src/settings.ts'], ['assets/icon-1.svg'], ['scratch.txt', 'created']]) await edit(path, kind);
   check('the total counts files and lines', await until(() => /7 files changed, \+121 −35/.test(document.querySelector('.activity .total')?.innerText.replace(/\s+/g, ' '))), await text('.activity .total'));
@@ -118,7 +118,7 @@ async (page) => {
   });
   check('text on every line has a contrast of 4.5 or more', Math.min(...contrast) >= 4.5, contrast);
   await page.evaluate(() => __diff('src/light/dim.ts', 2, 1, { base: '4b825dc' })); await edit('src/light/dim.ts');
-  check('a repo without commits says so', await until(() => /There was no commit yet/.test(document.querySelector('.base').innerText)) && !/cut short|too long/i.test(await text('.changes')), await text('.base'));
+  check('a repo without commits says so', await until(() => /had no commits when Atlas started watching/.test(document.querySelector('.base').innerText)) && !/cut short|too long/i.test(await text('.changes')), await text('.base'));
   await page.evaluate(() => __diff('src/light/dim.ts', 1, 1, { hunks: [[__line('same', 1, 1, 'one'), __line('removed', 2, null, 'end'), __line('added', null, 2, 'end')]] })); await edit('src/light/dim.ts');
   check('a change of only the line ending is explained', await until(() => /differ in how they end/.test(document.querySelector('.changes').innerText)), await text('.changes'));
   await page.evaluate(() => __diff('src/light/dim.ts', 900, 1)); await edit('src/light/dim.ts');
@@ -199,10 +199,10 @@ async (page) => {
 
   await edit('assets/icon-3.svg'); await edit('src/light/dim.ts'); await edit('README.md', 'removed'); await wait(600);
   s = await st(); check('edits in the middle add to the end and move nothing', s.position === '5 of 7' && s.panel === 'panel.ts' && s.files[6] === `${ROOT}/assets/icon-3.svg`, s);
-  await page.keyboard.press('n'); await page.keyboard.press('n'); await landed('assets/icon-3.svg'); await page.keyboard.press('n');
-  s = await st(); check('the end says so', s.position === '7 of 7. That was the last file.' && s.panel === 'icon-3.svg', s);
-  await wait(600); check('aloud as well', (await page.locator('p.unseen[role=status]').nth(1).innerText()) === 'That was the last file.');
-  await edit('docs/wiring.md'); await wait(300); check('unless there is more by then', (await st()).position === '7 of 8', await st());
+  await page.keyboard.press('n'); await page.keyboard.press('n'); await landed('assets/icon-3.svg');
+  s = await st(); check('the last file offers Done', s.position === '7 of 7' && s.panel === 'icon-3.svg' && (await button('Done').isVisible()) && (await button('Next').count()) === 0, s);
+  await wait(600); check('aloud as well', /This is the last file\.$/.test(await page.locator('p.unseen[role=status]').nth(1).innerText()));
+  await edit('docs/wiring.md'); await wait(300); check('unless there is more by then', (await st()).position === '7 of 8' && (await button('Next').isVisible()), await st());
   for (let i = 0; i < 3; i++) await button('Previous').click();
   await landed('src/ui/button.ts'); s = await st(); check('Previous reaches a deleted file, in its folder', s.position === '4 of 8' && s.root === `${ROOT}/src/ui` && (await until(() => document.querySelectorAll('.changes tr.removed').length === 1)), s);
 
@@ -220,12 +220,13 @@ async (page) => {
     await page.keyboard.press('n'); await wait(900);
   }
 
-  await page.evaluate(() => document.querySelector('.detail header button').click()); s = await st(); check('closing the panel ends the review', s.files.length === 0 && s.panel === null, s);
-  await button('Review changes').click(); await landed('README.md'); await row('main.ts').click(); await landed('src/main.ts');
-  s = await st(); check('so does opening another file', s.files.length === 0 && s.panel === 'main.ts' && s.position === null, s);
-  await button('Review changes').click(); await page.keyboard.press('n'); await page.keyboard.press('n'); await page.keyboard.press('Escape'); await wait(1500);
-  s = await st(); check('closing in the middle of a move stays closed', s.files.length === 0 && s.panel === null && s.detail === null, s);
-  await button('Review changes').click(); await landed('README.md'); await button('Follow off').click(); await wait(200); s = await st(); check('turning Follow on ends the review', s.files.length === 0 && s.following && s.panel === null, s); await button('Follow on').click();
+  const closes = (name, ok) => { check(name, !s.open && s.position === null && ok, s); };
+  await page.evaluate(() => document.querySelector('.detail header button').click()); s = await st(); closes('closing the panel closes the review', s.panel === null);
+  await page.locator('.review button').click(); await landed('src/ui/panel.ts'); await row('parts.md').click(); await landed('docs/parts.md');
+  s = await st(); closes('so does opening a file that is not in it', s.panel === 'parts.md');
+  await page.locator('.review button').click(); await page.keyboard.press('p'); await page.keyboard.press('p'); await page.keyboard.press('Escape'); await wait(1500);
+  s = await st(); closes('closing in the middle of a move stays closed', s.panel === null && s.detail === null);
+  await page.locator('.review button').click(); await landed('src/light/dim.ts'); await button('Follow off').click(); await wait(200); s = await st(); closes('turning Follow on closes the review', s.following && s.panel === null); await button('Follow on').click();
 
   // A long session.
   await page.evaluate(() => { for (let i = 0; i < 230; i++) __desk.edit(`many/file-${i}.txt`, 'created', 'x\n'); });
@@ -233,17 +234,17 @@ async (page) => {
   check('the list scrolls inside its panel', await page.evaluate(() => { const ul = document.querySelector('.activity ul'); return ul.scrollHeight > 3 * ul.clientHeight && ul.clientHeight > 60; }));
 
   // Another folder.
-  await button('Review changes').click(); await wait(300);
+  await page.locator('.review button').click(); await wait(300);
   await page.evaluate(() => { __hold.diff_counts = 1500; __desk.edit('README.md', 'created'); }); await until(() => __open.diff_counts === 1);
   await page.evaluate(async () => { const { loadSource } = await import('/src/state/navigation.ts'); await loadSource({ type: 'filesystem', path: '/home/dev/notes' }); }); await wait(1800);
   s = await st(); const left = await page.evaluate(() => ({ counts: __atlas.activity.useActivity.getState().counts.size, seen: __atlas.activity.useActivity.getState().seen, spoken: [...document.querySelectorAll('p.unseen[role=status]')].map((p) => p.innerText).join('') }));
-  check('another folder starts with nothing', s.edits === 0 && s.files.length === 0 && s.panel === null && (await page.locator('.activity').count()) === 0 && left.counts === 0 && left.seen === 0 && left.spoken === '', [s, left]);
+  check('another folder starts with nothing', s.edits === 0 && s.files.length === 0 && s.panel === null && (await page.locator('.activity li').count()) === 0 && /^Watching notes\./.test(await text('.activity')) && left.counts === 0 && left.seen === 0 && left.spoken === '', [s, left]);
 
   // The demo has no changes to show.
   const elsewhere = await page.context().browser().newContext(); const demo = await elsewhere.newPage(); listen(demo);
   await demo.goto(page.url()); await demo.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await demo.waitForTimeout(1500); await demo.getByRole('button', { name: 'Replay sample edits' }).click(); await demo.locator('.activity li button').first().click(); await demo.locator('.preview pre').waitFor();
-  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity header, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
+  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity header, .activity .review, .activity .quiet, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
   await elsewhere.close();
 
   check('no console errors', errors.length === 0, errors);

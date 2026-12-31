@@ -28,5 +28,9 @@ time = "0.3"
 notify = "9"
 tauri-plugin-dialog = "2"
 
+[target.'cfg(windows)'.dependencies]
+# The version git2 uses.
+libgit2-sys = { version = "0.18", default-features = false }
+
 [dev-dependencies]
 tempfile = "3"

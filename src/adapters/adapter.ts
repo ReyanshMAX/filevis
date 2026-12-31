@@ -71,6 +71,13 @@ export interface Adapter {
    * Report file changes anywhere under `rootId` until the returned function is called.
    * Only one watch is active: starting another ends the previous one. Changes arrive in
    * small batches, oldest first, at most one per file in each.
+   *
+   * With `keepBaseline`, diffs go on comparing with what they were compared with before,
+   * if anything. Otherwise they start over from now. Stopping a watch does not change that.
    */
-  watchEdits(rootId: string, onEdits: (edits: FileEdit[]) => void): Promise<() => void>;
+  watchEdits(
+    rootId: string,
+    onEdits: (edits: FileEdit[]) => void,
+    keepBaseline: boolean
+  ): Promise<() => void>;
 }
