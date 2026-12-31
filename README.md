@@ -56,12 +56,11 @@ Atlas only shows changes. It does not edit, stage, commit or undo anything.
 | `Esc` | Close the file panel |
 | `R`, or **Reset view** | Go back to the view the folder opened with |
 | `?`, or **Help** | List the controls, and say what size, brightness and colours mean |
+| `N` and `P` | Next and previous file, while you review changes |
 | `H` | Hand tracking on or off. It starts off, and so does the camera |
 | `M` | Sound on or off. It starts off |
 | `O` | Desktop: open the selected or hovered item in its default app, or a folder in File Explorer |
 | `E` | Desktop: show it in File Explorer |
-
-<!-- TODO(merge): add the keys for Previous and Next in a review. The review agent chooses them. -->
 
 The bar in the scene has buttons for going up, resetting the view, zooming and Help.
 

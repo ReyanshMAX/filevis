@@ -355,7 +355,7 @@ function decode(png) {
   return { width, height, channels, pixels };
 }
 
-/** How many pixels in the middle of the picture have the blue or cyan of a node. */
+/** How many pixels in the middle of the picture have the blue or cyan of a node or button. */
 function nodePixels(png) {
   const { width, height, channels, pixels } = decode(png);
   let count = 0;
@@ -639,7 +639,9 @@ async function firstRun() {
   check('the first run shows a start screen', !!(await find(UI.dialog)));
   check('it has a button for the folder picker', !!(await find(UI.chooseButton)));
   check('no folder is open yet', (await openFolder()) === null, await openFolder());
-  await shot('start');
+  // The page can be ready before it is drawn. The button alone is a few thousand pixels.
+  const drawn = await settles(async () => nodePixels(await shot('start')) > 500);
+  check('the start screen is drawn', !!drawn);
   await openByPath(project);
   check('a chosen folder opens', (await openFolder()) === 'lamp', await openFolder());
   const png = await settles(async () => {
