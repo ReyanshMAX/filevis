@@ -58,7 +58,9 @@ and "+12 −3". It opens first when the file was edited in this session. A line 
 
 Rules:
 - The baseline is the repo's HEAD when Atlas started watching. For repos below the opened folder, it is HEAD when
-  the first edit in that repo arrives. It stays the same until another folder is opened or watching restarts.
+  the first edit in that repo arrives. It stays the same until another folder is opened, Atlas restarts, or the user chooses **Start over**.
+  Turning Live edits off only pauses.
+- If the agent creates the repo itself, everything in it counts as new.
 - New files show as all added, deleted files as all removed. Deleted files can be opened from the list.
 - Work that was uncommitted before watching started is included. The panel says so.
 - No git repo, binary files and very large files each give a plain reason instead of a diff.
@@ -68,6 +70,8 @@ Rules:
 The Recent edits panel gets a total ("8 files changed, +120 −34"), a count per file, and shows every file, scrolling.
 **Review changes** opens the first file. The panel then has Previous, Next and "3 of 8". Stepping also turns
 the scene to the file.
+Before the first edit the panel says that Atlas is watching. **Start over** clears the list and compares from then on,
+for the next task. A review can be left and continued, and ends with **Done**.
 *Why:* this makes Atlas useful after the agent finishes, not only while it runs.
 
 ### 4. An outline of where you are
@@ -139,3 +143,9 @@ After that, three people who have not seen Atlas should try to find a file, get 
 ## After approval: the browser demo
 
 Scripted before-and-after text for the replay, a start screen for the demo, and a new deployment. Not started here.
+
+## Changes after review (2026-12-31)
+
+Two reviewers read the merged work, one of them using it as a newcomer. That added: pausing without losing the
+recap, Start over, the message that Atlas is watching, continuing a review, and the case where the agent creates the
+repo. The browser demo is still not started.
