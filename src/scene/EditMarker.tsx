@@ -100,13 +100,13 @@ export function EditMarker() {
     if (!body.current || !trail.current || !ring.current || !ringMaterial.current) return;
     const now = performance.now();
     const calm = reducedMotion();
-    const { edits } = useActivity.getState();
+    const { edits, watching } = useActivity.getState();
     const { currentNodes } = useAtlasStore.getState();
     const s = state;
     const { flight } = s;
 
     // Line up edits not seen yet, oldest first, and skip ahead when there are too many.
-    if (edits.length === 0) {
+    if (edits.length === 0 || !watching) {
       s.queue.length = 0;
       s.editId = marker.nodeId = null;
     } else if (edits[0].seq > s.seenSeq) {

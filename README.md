@@ -29,14 +29,16 @@ Atlas watches the folder you opened, so it shows edits from any agent, editor or
 
 ## Review
 
-**Recent edits** lists the files changed since watching started, with the lines added and removed in each and in total. Deleted files stay in the list and can be opened. **Review changes** opens the first file. Previous and Next step through the rest, and the scene turns to each one.
+**Recent edits** lists the files changed since watching started, with the lines added and removed in each and in total. Deleted files stay in the list and can be opened. **Review changes** opens the first file. Previous and Next step through the rest, and the scene turns to each one. Files you have seen get a tick. Close the panel halfway and **Continue review** takes you back to where you were.
+
+Turning **Live edits** off pauses the list, and turning it on again continues it. **Start over** clears it, for example before you give the agent another task.
 
 For a file edited in this session, the file panel opens on **Changes**: the added and removed lines with their line numbers. **File** shows the contents.
 
 Changes are compared with git:
 
 - The baseline is the commit the repository was on when Atlas started watching. It stays the same when the agent commits, so committed work still shows. For a repository inside the folder you opened, it is the commit it was on when its first edit arrived.
-- Opening another folder, or turning **Live edits** off and on, starts again from the current commit.
+- Opening another folder, or **Start over**, starts again from the current commit.
 - Work that was already uncommitted when watching started is included, because git has no earlier version to compare with. The panel says so.
 - Without a git repository there is nothing to compare with, and binary and very large files are not compared. The panel gives the reason.
 

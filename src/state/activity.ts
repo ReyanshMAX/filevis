@@ -19,8 +19,13 @@ export interface RecentEdit extends FileEdit {
 }
 
 interface ActivityState {
-  /** Live edits are on. In the browser this means the sample replay is playing. */
+  /**
+   * Live edits are on. In the browser this means the sample replay is playing. Off only
+   * pauses on the desktop: the list stays, and goes on when they are on again.
+   */
   watching: boolean;
+  /** Rises when the watch has started, as diffs can come out differently from then on. */
+  watch: number;
   /** The view moves to wherever edits happen. */
   following: boolean;
   /** Newest first, one per file. */
@@ -45,6 +50,7 @@ const isReplay = adapter.kind === 'sample';
 
 export const useActivity = create<ActivityState>(() => ({
   watching: false,
+  watch: 0,
   following: false,
   ...nothingYet(),
 }));
@@ -56,11 +62,17 @@ function nothingYet(): Pick<ActivityState, 'edits' | 'seen' | 'counts'> {
 /** What the user asked for. `watching` can be off anyway, when a folder can't be watched. */
 let wanted = !isReplay && localStorage.getItem(SAVED_KEY) !== 'off';
 let watchedId: string | null = null;
+/** The folder the list is about. The replay has a list only while it plays. */
+let listedId: string | null = null;
+/** Bumped when the list is cleared. */
+let list = 0;
+/** What the listed files are compared with was set by an earlier watch, and still counts. */
+let hasBaseline = false;
 let stopWatch: (() => void) | null = null;
 /** Bumped by every start and stop. A start that finishes late sees it is outdated. */
 let watchRun = 0;
 let seq = 0;
-/** Every file edited since the watch started, and whether it was new then. */
+/** Every file edited since the list was cleared, and whether it was new then. */
 const firstSeen = new Map<string, boolean>();
 
 /** Commits never change, so git history has nothing to watch. */
@@ -114,13 +126,13 @@ async function countLines(): Promise<void> {
   const ids = useActivity.getState().edits.flatMap(({ id }) => (uncounted.has(id) ? [id] : []));
   uncounted.clear();
   if (ids.length === 0) return;
-  const run = watchRun;
+  const asked = list;
   counting = true;
   // Files show as edited without a count if this fails. Their next edit asks again.
   const answer = await adapter.changeCounts(ids).catch(() => null);
   counting = false;
   countedAt = performance.now();
-  if (run === watchRun) {
+  if (asked === list) {
     const answers = new Map(ids.map((id, i) => [id, answer?.[i] ?? null]));
     useActivity.setState(({ edits, counts }) => {
       const known = new Map(counts);
@@ -161,37 +173,58 @@ function stop(): void {
   watchedId = null;
   stopWatch?.();
   stopWatch = null;
+  resetLiveTree();
+}
+
+function clearList(): void {
+  list++;
+  hasBaseline = false;
   firstSeen.clear();
   uncounted.clear();
-  resetLiveTree();
+  useActivity.setState(nothingYet());
 }
 
 /** Make the running watch match what is wanted and what is open. */
 function sync(): void {
   const top = topRoot();
-  const target = wanted && top && canWatch(top) ? top : null;
+  const folder = top && canWatch(top) ? top : null;
+  const target = wanted ? folder : null;
+  const listed = (isReplay ? target : folder)?.id ?? null;
+  if (listed !== listedId) {
+    listedId = listed;
+    clearList();
+  }
   if ((target?.id ?? null) === watchedId) return;
 
   stop();
   if (!target) {
-    useActivity.setState({ watching: false, following: false, ...nothingYet() });
+    useActivity.setState({ watching: false, following: false });
     return;
   }
   const run = watchRun;
   watchedId = target.id;
-  useActivity.setState({ watching: true, ...nothingYet() });
+  useActivity.setState({ watching: true });
   adapter
     .watchEdits(
       target.id,
       (edits) => {
         if (run === watchRun && edits.length > 0) record(edits);
       },
-      false
+      hasBaseline
     )
     .then(
       (stopThis) => {
-        if (run === watchRun) stopWatch = stopThis;
-        else stopThis();
+        if (run !== watchRun) {
+          stopThis();
+          return;
+        }
+        stopWatch = stopThis;
+        hasBaseline = true;
+        useActivity.setState((s) => ({ watch: s.watch + 1 }));
+        // Listed files may have changed while it was paused.
+        if (isReplay) return;
+        for (const { id } of useActivity.getState().edits) uncounted.add(id);
+        scheduleCount();
       },
       (err: unknown) => {
         if (run !== watchRun) return;
@@ -211,6 +244,13 @@ export function setWatching(on: boolean): void {
   sync();
   // The replay is there to be watched, so the view goes along with it.
   if (on && isReplay && !reducedMotion()) setFollowing(true);
+}
+
+/** Clear the list, and compare with how everything is now. */
+export function startOver(): void {
+  clearList();
+  stop();
+  sync();
 }
 
 export function setFollowing(on: boolean): void {

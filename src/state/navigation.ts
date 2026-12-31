@@ -202,6 +202,18 @@ export async function travelTo(id: string, travel: Travel): Promise<void> {
 /** A transition takes about a second. An open that hangs longer on a slow folder is given up. */
 const PATIENCE_MS = 900;
 
+/** Wait for a transition to end. False when `still` turned false in the meantime. */
+export async function untilFree(still: () => boolean): Promise<boolean> {
+  const since = performance.now();
+  while (useAtlasStore.getState().phase !== 'idle') {
+    const { phase } = useAtlasStore.getState();
+    if (phase === 'charging' && performance.now() - since > PATIENCE_MS) void closeTo();
+    await delay(50);
+    if (!still()) return false;
+  }
+  return true;
+}
+
 /**
  * Go to a node picked from a list, wherever it is in the opened tree: into a folder, or to
  * a file and its details. During a transition it waits its turn, and the last pick wins.
@@ -209,13 +221,7 @@ const PATIENCE_MS = 900;
 export async function goToNode(node: Node): Promise<void> {
   const mine = ++trip;
   const still = () => mine === trip;
-  const since = performance.now();
-  while (useAtlasStore.getState().phase !== 'idle') {
-    const { phase } = useAtlasStore.getState();
-    if (phase === 'charging' && performance.now() - since > PATIENCE_MS) void closeTo();
-    await delay(50);
-    if (!still()) return;
-  }
+  if (!(await untilFree(still))) return;
   if (isContainer(node)) await travelToFolder(node.id, { still, cut: reducedMotion() });
   else await focusNode(node);
 }
