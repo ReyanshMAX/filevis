@@ -30,6 +30,7 @@ const KEYS: Control[] = [
 ];
 
 const DESKTOP_KEYS: Control[] = [
+  [['N', 'P'], 'Next or previous file, while you review changes'],
   ['O', `Open the selected file in its app, or the folder in ${FILE_MANAGER}`],
   ['E', `Show it in ${FILE_MANAGER}`],
 ];
