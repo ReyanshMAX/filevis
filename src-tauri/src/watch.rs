@@ -2,6 +2,9 @@
 //!
 //! `notify` calls [`Translator`] on its own thread. That drops noise and queues the rest for a
 //! second thread, which merges changes in a [`Batch`] and hands each batch to a callback.
+//!
+//! Linux watches each folder on its own, and a new one only once its creation is known. Files
+//! written before that cause no event, so [`Batch`] looks for them. Windows needs none of this.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
@@ -204,6 +207,9 @@ enum Action {
     Gone,
     /// What appeared or went at this path was a folder.
     WasFolder,
+    /// A folder was made here, and may have files that no event tells about.
+    #[cfg(target_os = "linux")]
+    NewFolder,
 }
 
 /// Turns `notify` events into changes to files, without noise.
@@ -225,6 +231,9 @@ impl Translator {
         let path = event.paths.first()?;
         let renamed_from = self.renamed_from.take();
         let action = match event.kind {
+            #[cfg(target_os = "linux")]
+            EventKind::Create(CreateKind::Folder) => return self.new_folder(path),
+            #[cfg(not(target_os = "linux"))]
             EventKind::Create(CreateKind::Folder) => return None,
             EventKind::Remove(RemoveKind::Folder) => Action::WasFolder,
             EventKind::Create(_) => Action::Appeared,
@@ -256,6 +265,17 @@ impl Translator {
             path: path.to_path_buf(),
             action,
             renamed_from,
+            at: SystemTime::now(),
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn new_folder(&self, path: &Path) -> Option<Change> {
+        // Asks about a file in it, as only files can have the name of a temporary one.
+        (!is_noise(&self.root, &path.join("file"))).then(|| Change {
+            path: path.to_path_buf(),
+            action: Action::NewFolder,
+            renamed_from: None,
             at: SystemTime::now(),
         })
     }
@@ -339,6 +359,20 @@ struct Batch {
     started: Instant,
     last_change: Instant,
     changes_seen: u64,
+    /// Folders to search for files. Whatever is in one was not there before.
+    #[cfg(target_os = "linux")]
+    new_folders: HashMap<PathBuf, NewFolder>,
+    /// When a file in a new folder was reported. Its own event can still follow.
+    #[cfg(target_os = "linux")]
+    reported_as_new: HashMap<String, Instant>,
+}
+
+#[cfg(target_os = "linux")]
+struct NewFolder {
+    at: SystemTime,
+    /// The files found in it get this position and the next ones.
+    order: u64,
+    searched: bool,
 }
 
 struct PendingFile {
@@ -367,11 +401,19 @@ impl Batch {
             started: now,
             last_change: now,
             changes_seen: 0,
+            #[cfg(target_os = "linux")]
+            new_folders: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            reported_as_new: HashMap::new(),
         }
     }
 
     /// When to send the batch. None while it is empty.
     fn due(&self) -> Option<Instant> {
+        #[cfg(target_os = "linux")]
+        if !self.new_folders.is_empty() {
+            return Some((self.last_change + QUIET).min(self.started + MAX_WAIT));
+        }
         (!self.files.is_empty()).then(|| (self.last_change + QUIET).min(self.started + MAX_WAIT))
     }
 
@@ -386,6 +428,15 @@ impl Batch {
             self.forget_folder(path);
             return;
         }
+        #[cfg(target_os = "linux")]
+        if action == Action::NewFolder {
+            self.add_new_folder(path, at);
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        let (action, was_there) = self.correct_for_new_folder(&path, action);
+        #[cfg(not(target_os = "linux"))]
+        let was_there = action != Action::Appeared;
 
         self.last_change = Instant::now();
         if self.files.is_empty() {
@@ -399,7 +450,7 @@ impl Batch {
             .or_insert_with(|| PendingFile {
                 path: path.clone(),
                 renamed_from: None,
-                existed: action != Action::Appeared,
+                existed: was_there,
                 exists: true,
                 replaced: false,
                 held_back: false,
@@ -421,6 +472,97 @@ impl Batch {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn add_new_folder(&mut self, path: PathBuf, at: SystemTime) {
+        self.last_change = Instant::now();
+        if self.files.is_empty() && self.new_folders.is_empty() {
+            self.started = self.last_change;
+        }
+        let folder = NewFolder {
+            at,
+            order: self.changes_seen + 1,
+            searched: false,
+        };
+        self.changes_seen += MAX_PENDING as u64;
+        self.new_folders.insert(path, folder);
+
+        if self.new_folders.len() > MAX_PENDING {
+            let mut orders: Vec<u64> = self.new_folders.values().map(|f| f.order).collect();
+            orders.sort_unstable();
+            let middle = orders[orders.len() / 2];
+            self.new_folders.retain(|_, folder| folder.order >= middle);
+        }
+    }
+
+    /// What really happened to a file, and whether it was there before.
+    #[cfg(target_os = "linux")]
+    fn correct_for_new_folder(&mut self, path: &Path, action: Action) -> (Action, bool) {
+        let key = path_key(path);
+        let was_reported = self.reported_as_new.remove(&key).is_some();
+        if was_reported && action == Action::Appeared && !self.files.contains_key(&key) {
+            // The search was faster than the event. Counts only if it was written to since.
+            return (Action::Edited, true);
+        }
+        let is_new = self.is_in_new_folder(path) && !was_reported;
+        (action, action != Action::Appeared && !is_new)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_in_new_folder(&self, path: &Path) -> bool {
+        path.parent()
+            .is_some_and(|folder| self.new_folders.contains_key(folder))
+    }
+
+    /// Adds the files of new folders that no event has told about. Folders in them have been
+    /// reported as new themselves. Looks at a limited number of files, and leaves the other
+    /// folders for the next batch. What it finds never takes the place of a reported edit.
+    #[cfg(target_os = "linux")]
+    fn search_new_folders(&mut self) {
+        // Until then, it may not be watched yet, and a file could still be missed.
+        let is_watched = |folder: &NewFolder| folder.at.elapsed().map_or(true, |age| age >= QUIET);
+        let mut folders: Vec<_> = self
+            .new_folders
+            .iter()
+            .filter(|(_, folder)| is_watched(folder))
+            .map(|(path, folder)| (path.clone(), folder.at, folder.order))
+            .collect();
+        folders.sort_unstable_by_key(|(_, _, order)| *order);
+
+        let mut found = Vec::new();
+        let mut files_left = MAX_PENDING;
+        for (folder, at, order) in folders {
+            if files_left == 0 {
+                break;
+            }
+            if let Some(folder) = self.new_folders.get_mut(&folder) {
+                folder.searched = true;
+            }
+            let mut files = files_made_since(&self.root, &folder, at, &mut files_left);
+            files.sort_unstable();
+            for (position, (made, path)) in files.into_iter().enumerate() {
+                let key = path_key(&path);
+                if self.files.contains_key(&key) || self.reported_as_new.contains_key(&key) {
+                    continue;
+                }
+                let file = PendingFile {
+                    path,
+                    renamed_from: None,
+                    existed: false,
+                    exists: true,
+                    replaced: true,
+                    held_back: false,
+                    at: made,
+                    order: order + position as u64,
+                };
+                found.push((key, file));
+            }
+        }
+        // The newest are kept.
+        let room = MAX_EDITS.saturating_sub(self.files.len());
+        let extra = found.len().saturating_sub(room);
+        self.files.extend(found.into_iter().skip(extra));
+    }
+
     /// Also forgets its earlier names. A folder that was renamed and then renamed again or
     /// removed was already gone when the first rename was looked at.
     fn forget_folder(&mut self, path: PathBuf) {
@@ -440,6 +582,12 @@ impl Batch {
 
     /// Empties the batch and returns the net edits, oldest first.
     fn take_edits(&mut self) -> Vec<FileEdit> {
+        #[cfg(target_os = "linux")]
+        {
+            self.search_new_folders();
+            self.reported_as_new
+                .retain(|_, reported| reported.elapsed() < EDIT_TIME_TOLERANCE);
+        }
         let mut files: Vec<(String, PendingFile)> = self.files.drain().collect();
         files.sort_unstable_by_key(|(_, file)| std::cmp::Reverse(file.order));
 
@@ -469,6 +617,10 @@ impl Batch {
                 continue;
             }
             if let Some(kind) = net_edit(&file, on_disk.as_ref()) {
+                #[cfg(target_os = "linux")]
+                if self.is_in_new_folder(&file.path) {
+                    self.reported_as_new.insert(key.clone(), Instant::now());
+                }
                 if let Some(modified) = modified {
                     self.reported.insert(key, modified);
                 }
@@ -479,11 +631,44 @@ impl Batch {
                 });
             }
         }
+        #[cfg(target_os = "linux")]
+        self.new_folders.retain(|_, folder| !folder.searched);
         self.started = Instant::now();
         self.last_change = self.started;
         edits.reverse();
         edits
     }
+}
+
+/// Files directly in a new folder that were made or moved there themselves, with the time.
+/// Those that came along with an older folder were not, as on Windows. Follows no links.
+#[cfg(target_os = "linux")]
+fn files_made_since(
+    root: &Path,
+    folder: &Path,
+    since: SystemTime,
+    files_left: &mut usize,
+) -> Vec<(SystemTime, PathBuf)> {
+    use std::os::unix::fs::MetadataExt;
+    // Also false for a folder that was reached through a link.
+    let is_real = folder.canonicalize().is_ok_and(|real| real == folder);
+    let Some(entries) = is_real.then(|| fs::read_dir(folder).ok()).flatten() else {
+        return Vec::new();
+    };
+    let since = since - EDIT_TIME_TOLERANCE;
+    entries
+        .take(*files_left)
+        .inspect(|_| *files_left -= 1)
+        .flatten()
+        .filter(|entry| !is_noise(root, &entry.path()))
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok().filter(|m| !m.is_dir())?;
+            // Unlike the modified time, a copy or a move cannot carry this over.
+            let (seconds, nanos) = (metadata.ctime(), metadata.ctime_nsec());
+            let made = UNIX_EPOCH + Duration::new(seconds.try_into().ok()?, nanos as u32);
+            (made >= since).then(|| (made, entry.path()))
+        })
+        .collect()
 }
 
 /// Windows treats names that differ only in case as the same file.
@@ -1127,5 +1312,211 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         edits.retain(|(name, _)| seen.insert(name.clone()));
         assert_eq!(edits, expected);
+    }
+
+    /// Linux starts to watch a new folder only after it was made.
+    #[cfg(target_os = "linux")]
+    mod new_folders {
+        use super::*;
+        use std::os::unix::fs::symlink;
+        use Action::{Appeared, Edited, Gone, NewFolder};
+
+        /// A batch that was told about these folders, `age` ago.
+        fn batch_with(folder: &Folder, names: &[&str], age: Duration) -> Batch {
+            let mut batch = Batch::new(folder.root.clone());
+            for name in names {
+                let mut change = change(folder.path(name), NewFolder);
+                change.at -= age;
+                batch.add(change);
+            }
+            batch
+        }
+
+        fn take(folder: &Folder, batch: &mut Batch) -> Vec<(String, EditKind)> {
+            let edits = batch.take_edits();
+            edits.iter().map(|e| (folder.name_of(e), e.kind)).collect()
+        }
+
+        #[test]
+        fn files_written_right_after_the_folder_are_reported_once() {
+            let folder = Folder::new();
+            let (_watch, batches) = folder.watch();
+            let mut expected = Vec::new();
+            for i in 0..40 {
+                for name in ["a.txt", "b.txt"] {
+                    folder.write(&format!("new{i}/{name}"));
+                    expected.push(edit(&format!("new{i}/{name}"), Created));
+                }
+                // Now and then in the middle of a batch.
+                thread::sleep(Duration::from_millis(i % 7 * 5));
+            }
+            // The newest folders are searched with the next batch, which can come after `LAST`.
+            thread::sleep(MAX_WAIT + QUIET);
+            let mut edits = folder.edits_so_far(&batches);
+            edits.sort_by_key(|(name, _)| name.clone());
+            expected.sort_by_key(|(name, _)| name.clone());
+            assert_eq!(edits, expected);
+        }
+
+        #[test]
+        fn files_in_several_nested_new_folders_are_reported_once() {
+            let folder = Folder::new();
+            let (_watch, batches) = folder.watch();
+            let mut expected = Vec::new();
+            for i in 0..10 {
+                for name in [
+                    "one/two/three/a.txt",
+                    "one/b.txt",
+                    "one/two/c.txt",
+                    "x/y/d.txt",
+                ] {
+                    folder.write(&format!("new{i}/{name}"));
+                    expected.push(edit(&format!("new{i}/{name}"), Created));
+                }
+                folder.write(&format!("new{i}/node_modules/app/index.js"));
+                folder.write(&format!("new{i}/.git/config"));
+                folder.write(&format!("new{i}/a.txt.tmp"));
+            }
+            // The newest folders are searched with the next batch, which can come after `LAST`.
+            thread::sleep(MAX_WAIT + QUIET);
+            let mut edits = folder.edits_so_far(&batches);
+            edits.sort_by_key(|(name, _)| name.clone());
+            expected.sort_by_key(|(name, _)| name.clone());
+            assert_eq!(edits, expected);
+        }
+
+        #[test]
+        fn a_folder_moved_in_is_not_an_edit() {
+            let (folder, outside) = (Folder::new(), Folder::new());
+            outside.write("old/sub/a.txt");
+            let (_watch, batches) = folder.watch();
+            fs::rename(outside.path("old"), folder.path("old")).unwrap();
+            assert_eq!(folder.edits_so_far(&batches), []);
+        }
+
+        /// As when an old folder is moved into a new one before that is watched.
+        #[test]
+        fn only_files_made_since_are_new() {
+            let folder = Folder::new();
+            folder.write("new/a.txt");
+            // An old modified time, as `cp -p` gives a copy.
+            let file = File::options().write(true).open(folder.path("new/a.txt"));
+            let old = SystemTime::now() - Duration::from_secs(60);
+            file.unwrap().set_modified(old).unwrap();
+            let mut batch = batch_with(&folder, &["new"], QUIET);
+            assert_eq!(take(&folder, &mut batch), [edit("new/a.txt", Created)]);
+
+            let mut batch = Batch::new(folder.root.clone());
+            let mut later = change(folder.path("new"), NewFolder);
+            later.at += EDIT_TIME_TOLERANCE * 2;
+            batch.add(later);
+            assert_eq!(batch.take_edits(), []);
+        }
+
+        #[test]
+        fn links_are_not_followed() {
+            let (folder, outside) = (Folder::new(), Folder::new());
+            outside.write("sub/secret.txt");
+            fs::create_dir(folder.path("new")).unwrap();
+            symlink(&outside.root, folder.path("new/link")).unwrap();
+            let names = ["new", "new/link", "new/link/sub"];
+            let mut batch = batch_with(&folder, &names, QUIET);
+            assert_eq!(batch.take_edits(), []);
+        }
+
+        #[test]
+        fn a_file_found_and_reported_by_an_event_is_one_edit() {
+            let folder = Folder::new();
+            folder.write("new/a.txt");
+            // It was made before the folder was watched, and written to after.
+            let mut batch = batch_with(&folder, &["new"], QUIET);
+            batch.add(change(folder.path("new/a.txt"), Edited));
+            assert_eq!(take(&folder, &mut batch), [edit("new/a.txt", Created)]);
+
+            // The event comes after the search.
+            batch.add(change(folder.path("new/a.txt"), Appeared));
+            assert_eq!(batch.take_edits(), []);
+
+            // The search comes after the batch with the event, as the folder is too new.
+            let mut batch = batch_with(&folder, &["new"], Duration::ZERO);
+            batch.add(change(folder.path("new/a.txt"), Appeared));
+            assert_eq!(take(&folder, &mut batch), [edit("new/a.txt", Created)]);
+            assert!(batch.due().is_some());
+            thread::sleep(QUIET);
+            assert_eq!(batch.take_edits(), []);
+            assert_eq!(batch.due(), None);
+
+            // Made and deleted again before anyone saw it.
+            let mut batch = batch_with(&folder, &["new"], QUIET);
+            fs::remove_file(folder.path("new/a.txt")).unwrap();
+            batch.add(change(folder.path("new/a.txt"), Gone));
+            assert_eq!(batch.take_edits(), []);
+        }
+
+        #[test]
+        fn found_files_keep_their_place_among_other_edits() {
+            let folder = Folder::new();
+            for name in ["before", "new/a.txt", "after"] {
+                folder.write(name);
+            }
+            let mut batch = Batch::new(folder.root.clone());
+            batch.add(change(folder.path("before"), Appeared));
+            let mut new = change(folder.path("new"), NewFolder);
+            new.at -= QUIET;
+            batch.add(new);
+            batch.add(change(folder.path("after"), Appeared));
+            let expected = ["before", "new/a.txt", "after"].map(|name| edit(name, Created));
+            assert_eq!(take(&folder, &mut batch), expected);
+        }
+
+        #[test]
+        fn huge_folders_are_searched_in_part() {
+            let folder = Folder::new();
+            for i in 0..MAX_PENDING * 3 {
+                fs::create_dir_all(folder.path("huge")).unwrap();
+                fs::write(folder.path(&format!("huge/{i}")), "").unwrap();
+            }
+            folder.write("small/a.txt");
+            // The folders can be announced after an edit that was made later.
+            folder.write("edited.txt");
+            let mut batch = Batch::new(folder.root.clone());
+            batch.add(change(folder.path("edited.txt"), Appeared));
+            for name in ["huge", "small"] {
+                let mut new = change(folder.path(name), NewFolder);
+                new.at -= QUIET;
+                batch.add(new);
+            }
+            let edits = take(&folder, &mut batch);
+            assert_eq!(edits.len(), MAX_EDITS);
+            assert_eq!(edits[0], edit("edited.txt", Created));
+            // The next batch goes on with the other folder.
+            assert_eq!(take(&folder, &mut batch), [edit("small/a.txt", Created)]);
+            assert_eq!(batch.due(), None);
+
+            for i in 0..MAX_PENDING * 3 {
+                batch.add(change(folder.path(&format!("{i}")), NewFolder));
+                assert!(batch.new_folders.len() <= MAX_PENDING);
+            }
+        }
+
+        #[test]
+        fn a_flood_of_new_folders_does_not_stall() {
+            let folder = Folder::new();
+            let (_watch, batches) = folder.watch();
+            for i in 0..3000 {
+                folder.write(&format!("{}/{i}/a.txt", i % 50));
+            }
+            folder.write(LAST);
+            let start = Instant::now();
+            loop {
+                let batch = batches.recv_timeout(DEADLINE).expect("no edit arrived");
+                assert!(batch.len() <= MAX_EDITS);
+                if batch.iter().any(|edit| folder.name_of(edit) == LAST) {
+                    break;
+                }
+            }
+            println!("caught up after {:?}", start.elapsed());
+            assert!(start.elapsed() < DEADLINE);
+        }
     }
 }
