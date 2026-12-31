@@ -25,3 +25,9 @@
   padding-inline: 0;
   text-align: center;
 }
+
+@media (width < 75rem) {
+  .scene-bar .back {
+    max-width: 10rem;
+  }
+}

@@ -124,7 +124,7 @@ button:disabled {
 /* Overlays ignore the pointer so drags reach the scene; controls opt back in. */
 .top {
   position: absolute;
-  /* --hands: how far up from the bottom the hand camera's view reaches. */
+  /* --hands: how far up from the bottom the hand camera's view reaches. Set in App.tsx. */
   inset: 1.25rem 1.5rem max(4.5rem, var(--hands, 0px) + 1rem);
   display: flex;
   align-items: start;
@@ -454,6 +454,17 @@ footer div {
   right: 23.5rem;
 }
 
+#root:has(.hands, .hands-message) .status {
+  left: 32rem;
+}
+
+@media (width < 75rem) {
+  #root:has(.hands, .hands-message) .status {
+    bottom: calc(var(--hands) + 1rem);
+    left: 18.5rem;
+  }
+}
+
 .status {
   position: absolute;
   inset: auto 0 5rem;
@@ -491,6 +502,20 @@ footer {
   justify-content: space-between;
   color: var(--dim);
   pointer-events: none;
+}
+
+/* No room for the demo's note between the buttons: it goes on a line above them. */
+@media (width < 75rem) {
+  footer {
+    flex-wrap: wrap-reverse;
+    row-gap: 0;
+  }
+
+  footer p {
+    flex-basis: 100%;
+    order: 1;
+    text-align: right;
+  }
 }
 
 footer .replay {

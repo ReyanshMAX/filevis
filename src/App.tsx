@@ -50,11 +50,9 @@ function SoundToggle() {
   );
 }
 
-/** The left column ends above whatever the hands show, which changes height as it goes. */
-function useRoomForHands(column: React.RefObject<HTMLElement | null>) {
+/** The other panels end above whatever the hands show, which changes height as it goes. */
+function useRoomForHands() {
   useEffect(() => {
-    const el = column.current;
-    if (!el) return;
     const observer = new ResizeObserver(measure);
     let watched: Element | null = null;
     function measure() {
@@ -65,7 +63,7 @@ function useRoomForHands(column: React.RefObject<HTMLElement | null>) {
         watched = view;
       }
       const taken = view ? window.innerHeight - view.getBoundingClientRect().top : 0;
-      el?.style.setProperty('--hands', `${Math.ceil(taken)}px`);
+      document.documentElement.style.setProperty('--hands', `${Math.ceil(taken)}px`);
     }
     measure();
     // Starting, running and failed are different elements, drawn after this runs.
@@ -74,7 +72,7 @@ function useRoomForHands(column: React.RefObject<HTMLElement | null>) {
       changes();
       observer.disconnect();
     };
-  }, [column]);
+  }, []);
 }
 
 /** Clicks that hit no shape may still be on a label. */
@@ -87,8 +85,7 @@ export default function App() {
   const stage = useRef<HTMLDivElement>(null);
   useMouseInput(stage);
   useOpenKeys();
-  const column = useRef<HTMLDivElement>(null);
-  useRoomForHands(column);
+  useRoomForHands();
   const handsOff = useHands((s) => s.status === 'off');
 
   useEffect(() => {
@@ -111,7 +108,7 @@ export default function App() {
         </Canvas>
       </div>
 
-      <div ref={column} className="top">
+      <div className="top">
         <div className="here">
           <Path />
           <Outline />
