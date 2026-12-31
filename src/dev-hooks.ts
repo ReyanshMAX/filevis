@@ -11,6 +11,7 @@ import { pickNode, spotOf } from './scene/pick';
 import { positionsMap } from './scene/positions-map';
 import * as viewport from './scene/viewport';
 import * as activity from './state/activity';
+import * as review from './state/review';
 import * as searchIndex from './state/search-index';
 import { useAtlasStore } from './state/store';
 
@@ -26,6 +27,7 @@ Object.assign(window, {
     pickNode,
     rig,
     positionsMap,
+    review,
     searchIndex,
     spotOf,
     store: useAtlasStore,

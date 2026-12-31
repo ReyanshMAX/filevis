@@ -36,3 +36,12 @@ export function metaNumber(node: Node, key: string): number | null {
   const v = node.metadata[key];
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
+
+/** A file that is not in the tree, because it was deleted. Its changes can still be shown. */
+export function unlisted(node: Node): Node {
+  return { ...node, metadata: { unlisted: true } };
+}
+
+export function isUnlisted(node: Node): boolean {
+  return node.metadata.unlisted === true;
+}
