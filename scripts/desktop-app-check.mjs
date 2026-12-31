@@ -796,6 +796,8 @@ async function ownRepository() {
   commit(bench, 'Dim');
 
   const want = {
+    // Written before there was a repository, and not since.
+    [at('probe.txt')]: { added: 1, removed: 0 },
     [at('main.py')]: { added: 2, removed: 0 },
     [at('dim.py')]: { added: 1, removed: 0 },
   };
