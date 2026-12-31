@@ -33,6 +33,11 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+async function sampleLevel(): Promise<Level> {
+  const root = await adapter.root();
+  return { root, ...(await adapter.listChildren(root.id)) };
+}
+
 type Loaded = 'done' | 'replaced' | { problem: Problem };
 
 async function load(requested: Source): Promise<Loaded> {
@@ -43,18 +48,18 @@ async function load(requested: Source): Promise<Loaded> {
   const store = useAtlasStore.getState();
   store.setStatus('loading');
   try {
-    await tauriAdapter?.open(source.type, source.path);
+    const opened = await tauriAdapter?.open(source.type, source.path);
+    const level = opened?.level ?? (await sampleLevel());
     if (id !== loadId) return 'replaced';
-    const root = await adapter.root();
-    const level: Level = { root, ...(await adapter.listChildren(root.id)) };
-    if (id !== loadId) return 'replaced';
+    // From here to `presentLevel` nothing waits, so what is asked is about what is on screen.
+    opened?.show();
     cancelTransitions();
     presentLevel(level, []);
     store.setPhase('idle');
     store.setStatus('ready');
     buildIndex(level);
     if (tauriAdapter) {
-      rememberSource(source, source.type === 'filesystem' ? root.id : source.path);
+      rememberSource(source, source.type === 'filesystem' ? level.root.id : source.path);
       hideStart();
     }
     return 'done';

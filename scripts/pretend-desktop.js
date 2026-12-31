@@ -8,6 +8,9 @@
  *   diffs      Map of path to a FileDiff, for files that should have one
  *   picks      what the folder picker returns next. Null means cancelled
  *   calls      every command received, as [name, args]
+ *   slow       Map of path to how many ms it takes to open or list that folder
+ *   broken     path of a folder that opens, but can't be listed
+ *   compared   number of the baseline that the last diff was made with. Rises with each new one
  */
 (() => {
   window.isTauri = true;
@@ -42,7 +45,7 @@
   const childrenOf = (dir) => [
     ...new Set(inside(dir).map((p) => `${dir}/${p.slice(dir.length + 1).split('/')[0]}`)),
   ];
-  const node = (path) => {
+  const node = (path, root) => {
     const file = files.get(path);
     return {
       id: path,
@@ -59,54 +62,97 @@
     };
   };
 
-  let root = ROOT;
+  /** What was opened, by number. As in the app, opening one changes nothing for the others. */
+  const sources = new Map();
   let nextId = 1;
   let watch = null;
   const callbacks = new Map();
-  const desk = (window.__desk = { files, diffs: new Map(), picks: ROOT, calls: [], ROOT, HOME });
+  const desk = (window.__desk = {
+    files,
+    diffs: new Map(),
+    picks: ROOT,
+    calls: [],
+    slow: new Map(),
+    broken: null,
+    compared: null,
+    ROOT,
+    HOME,
+  });
+  const pause = (path) => new Promise((done) => setTimeout(done, desk.slow.get(path) ?? 0));
+  let baselines = 0;
+  const sourceOf = ({ source, id, parentId }) => {
+    const found = sources.get(source);
+    if (!found) throw 'This folder is no longer open.';
+    const path = id ?? parentId ?? found.root;
+    if (path !== found.root && !path.startsWith(`${found.root}/`))
+      throw `This is outside the opened folder: ${path}`;
+    return found;
+  };
+  const list = (dir, root) => {
+    if (!isDir(dir)) throw `Not found: ${dir}`;
+    if (desk.broken === dir) throw `Permission denied: ${dir}`;
+    const nodes = childrenOf(dir).map((path) => node(path, root));
+    nodes.sort(
+      (a, b) =>
+        Number(b.node_type === 'folder') - Number(a.node_type === 'folder') ||
+        a.label.localeCompare(b.label)
+    );
+    return { nodes, total: nodes.length };
+  };
 
   desk.edit = (path, kind, text = `${Date.now()}\n`) => {
     const id = path.startsWith('/') ? path : `${ROOT}/${path}`;
     if (kind === 'removed') files.delete(id);
     else put(id, text, 0);
     if (watch && id.startsWith(`${watch.root}/`)) {
-      callbacks.get(watch.channel)?.({ index: watch.sent++, message: [{ id, kind, at: Date.now() }] });
+      callbacks.get(watch.channel)?.({
+        index: watch.sent++,
+        message: [{ id, kind, at: Date.now() }],
+      });
     }
     return id;
   };
 
   const commands = {
-    set_adapter({ config }) {
-      const path = config.path || HOME;
-      if (!isDir(path)) throw `Not found: ${path}`;
-      root = path;
+    async open_source({ config, shown }) {
+      const root = config.path || HOME;
+      await pause(root);
+      const children = list(root, root);
+      const source = sources.get(shown)?.root === root ? shown : sources.size + 1;
+      if (!sources.has(source)) sources.set(source, { root, baseline: ++baselines });
+      return { source, root: node(root, root), children };
     },
-    adapter_root: () => node(root),
-    adapter_get_node: ({ id }) => node(id),
-    adapter_list_children({ parentId }) {
-      if (!isDir(parentId)) throw `Not found: ${parentId}`;
-      const nodes = childrenOf(parentId).map(node);
-      nodes.sort(
-        (a, b) =>
-          Number(b.node_type === 'folder') - Number(a.node_type === 'folder') ||
-          a.label.localeCompare(b.label)
-      );
-      return { nodes, total: nodes.length };
+    adapter_root(args) {
+      const { root } = sourceOf(args);
+      return node(root, root);
     },
-    adapter_preview({ id }) {
-      const file = files.get(id);
+    adapter_get_node: (args) => node(args.id, sourceOf(args).root),
+    async adapter_list_children(args) {
+      await pause(args.parentId);
+      return list(args.parentId, sourceOf(args).root);
+    },
+    adapter_preview(args) {
+      sourceOf(args);
+      const file = files.get(args.id);
       if (!file) return { kind: 'none', reason: 'This is a folder.' };
       return { kind: 'text', text: file.text, truncated: false };
     },
-    diff_file: ({ id }) =>
-      desk.diffs.get(id) ?? { kind: 'none', reason: 'Nothing changed since watching started.' },
-    diff_counts: ({ ids }) =>
-      ids.map((id) => {
+    diff_file(args) {
+      desk.compared = sourceOf(args).baseline;
+      const none = { kind: 'none', reason: 'Nothing changed since watching started.' };
+      return desk.diffs.get(args.id) ?? none;
+    },
+    diff_counts({ source, ids }) {
+      return ids.map((id) => {
+        sourceOf({ source, id });
         const diff = desk.diffs.get(id);
         return diff?.kind === 'diff' ? { added: diff.added, removed: diff.removed } : null;
-      }),
+      });
+    },
     pick_folder: () => desk.picks,
-    watch_start({ root, onEdits }) {
+    watch_start({ source, root, onEdits, keepBaseline }) {
+      const opened = sourceOf({ source });
+      if (!keepBaseline) opened.baseline = ++baselines;
       watch = { id: nextId++, root, channel: onEdits.id, sent: 0 };
       return watch.id;
     },
@@ -127,7 +173,7 @@
     async invoke(name, args = {}) {
       desk.calls.push([name, args]);
       if (!commands[name]) throw `Unknown command: ${name}`;
-      return commands[name](args) ?? null;
+      return (await commands[name](args)) ?? null;
     },
   };
 })();

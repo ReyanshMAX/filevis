@@ -1,86 +1,90 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
 use serde_json::Value;
 use tauri::{async_runtime::spawn_blocking, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::oneshot;
 
 use crate::adapters::{filesystem, filesystem::FilesystemAdapter, git::GitAdapter, Adapter};
 use crate::diff::Baselines;
 use crate::types::{AdapterResult, Node, NodePreview};
+use crate::watch::lock;
 
-/// What is open in the scene.
+/// A folder or repository that was opened.
 pub(crate) struct Source {
     pub adapter: Box<dyn Adapter>,
-    /// Kept when the same folder is opened again, as its watch then goes on.
-    pub baselines: Arc<Baselines>,
-    /// None until the frontend has opened something.
-    root_id: Option<String>,
+    pub baselines: Baselines,
+    root_id: String,
 }
 
-pub struct AdapterRegistry {
-    source: RwLock<Arc<Source>>,
-    /// Number of the latest `set` call. Older ones that finish late are dropped.
-    latest_set: AtomicU64,
+/// Everything opened in this run, by the number the frontend got for it.
+///
+/// There is no active one here. Only the frontend knows what is on screen, so each command
+/// says which source it is about, and opening another one changes nothing for the first.
+/// They are never removed, as they hold little more than a path.
+#[derive(Default)]
+pub struct Sources {
+    opened: Mutex<HashMap<u64, Arc<Source>>>,
 }
 
-impl AdapterRegistry {
-    pub fn new(adapter: impl Adapter + 'static) -> Self {
-        Self {
-            source: RwLock::new(Arc::new(Source {
-                adapter: Box::new(adapter),
-                baselines: Arc::default(),
-                root_id: None,
-            })),
-            latest_set: AtomicU64::new(0),
-        }
+/// The answer to `open_source`. Read by `open` in `src/adapters/tauri-adapter.ts`.
+#[derive(Serialize)]
+pub struct Opened {
+    source: u64,
+    root: Node,
+    children: AdapterResult,
+}
+
+impl Sources {
+    fn get(&self, id: u64) -> Result<Arc<Source>> {
+        let source = lock(&self.opened).get(&id).cloned();
+        source.ok_or_else(|| anyhow!("This folder is no longer open."))
     }
 
-    /// Runs `task` with the active adapter on the blocking thread pool.
+    /// Runs `task` with a source on the blocking thread pool.
     pub(crate) async fn run<T: Send + 'static>(
         &self,
-        task: impl FnOnce(&dyn Adapter) -> Result<T> + Send + 'static,
-    ) -> Result<T, String> {
-        self.run_on_source(move |source| task(source.adapter.as_ref()))
-            .await
-    }
-
-    pub(crate) async fn run_on_source<T: Send + 'static>(
-        &self,
+        id: u64,
         task: impl FnOnce(&Source) -> Result<T> + Send + 'static,
     ) -> Result<T, String> {
-        // Cloned so that slow file IO does not hold the lock.
-        let source = self.source.read().await.clone();
+        let source = self.get(id).map_err(|e| e.to_string())?;
         run_blocking(move || task(&source)).await
     }
 
-    /// Replaces the active adapter, or keeps it if the new one cannot be opened.
-    async fn set(&self, name: String, config: Value) -> Result<(), String> {
-        let ticket = self.latest_set.fetch_add(1, Ordering::SeqCst) + 1;
-        let (adapter, root_id) = run_blocking(move || {
+    /// Opens and lists a folder or repository. If it is the one on screen, that one goes on,
+    /// with the watch and the baselines it has.
+    async fn open(
+        &self,
+        name: String,
+        config: Value,
+        shown: Option<u64>,
+    ) -> Result<Opened, String> {
+        let (adapter, root, children) = run_blocking(move || {
             let adapter = open_adapter(&name, &config)?;
-            let root_id = adapter.root()?.id;
-            Ok((adapter, Some(root_id)))
+            let root = adapter.root()?;
+            let children = adapter.list_children(&root.id)?;
+            Ok((adapter, root, children))
         })
         .await?;
-        let mut active = self.source.write().await;
-        if self.latest_set.load(Ordering::SeqCst) != ticket {
-            return Err("Another folder was opened instead.".to_string());
-        }
-        let baselines = if active.root_id == root_id {
-            active.baselines.clone()
-        } else {
-            Arc::default()
-        };
-        *active = Arc::new(Source {
-            adapter,
-            baselines,
-            root_id,
+        let mut opened = lock(&self.opened);
+        let same = shown.filter(|id| opened.get(id).is_some_and(|s| s.root_id == root.id));
+        let source = same.unwrap_or(opened.len() as u64 + 1);
+        opened.entry(source).or_insert_with(|| {
+            Arc::new(Source {
+                adapter,
+                baselines: Baselines::default(),
+                root_id: root.id.clone(),
+            })
         });
-        Ok(())
+        Ok(Opened {
+            source,
+            root,
+            children,
+        })
     }
 }
 
@@ -119,34 +123,53 @@ fn open_adapter(name: &str, config: &Value) -> Result<Box<dyn Adapter>> {
 }
 
 #[tauri::command]
-pub async fn adapter_root(registry: State<'_, AdapterRegistry>) -> Result<Node, String> {
-    registry.run(|adapter| adapter.root()).await
+pub async fn open_source(
+    sources: State<'_, Sources>,
+    name: String,
+    config: Value,
+    shown: Option<u64>,
+) -> Result<Opened, String> {
+    sources.open(name, config, shown).await
+}
+
+#[tauri::command]
+pub async fn adapter_root(sources: State<'_, Sources>, source: u64) -> Result<Node, String> {
+    sources.run(source, |source| source.adapter.root()).await
 }
 
 #[tauri::command]
 pub async fn adapter_list_children(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     parent_id: String,
 ) -> Result<AdapterResult, String> {
-    registry
-        .run(move |adapter| adapter.list_children(&parent_id))
+    sources
+        .run(source, move |source| {
+            source.adapter.list_children(&parent_id)
+        })
         .await
 }
 
 #[tauri::command]
 pub async fn adapter_get_node(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     id: String,
 ) -> Result<Node, String> {
-    registry.run(move |adapter| adapter.get_node(&id)).await
+    sources
+        .run(source, move |source| source.adapter.get_node(&id))
+        .await
 }
 
 #[tauri::command]
 pub async fn adapter_preview(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     id: String,
 ) -> Result<NodePreview, String> {
-    registry.run(move |adapter| adapter.preview(&id)).await
+    sources
+        .run(source, move |source| source.adapter.preview(&id))
+        .await
 }
 
 /// File types that Windows runs when they are opened. One stray key press must not do that.
@@ -164,10 +187,14 @@ fn is_program(path: &Path) -> bool {
 
 /// Opens a file in its default app, or a folder in the file manager.
 #[tauri::command]
-pub async fn open_in_app(registry: State<'_, AdapterRegistry>, id: String) -> Result<(), String> {
-    registry
-        .run(move |adapter| {
-            let path = adapter.local_path(&id)?;
+pub async fn open_in_app(
+    sources: State<'_, Sources>,
+    source: u64,
+    id: String,
+) -> Result<(), String> {
+    sources
+        .run(source, move |source| {
+            let path = source.adapter.local_path(&id)?;
             if is_program(&path) {
                 bail!("Opening this would run it. Show it in the file manager instead.");
             }
@@ -180,25 +207,17 @@ pub async fn open_in_app(registry: State<'_, AdapterRegistry>, id: String) -> Re
 /// Shows a file or folder selected inside its parent in the file manager.
 #[tauri::command]
 pub async fn reveal_in_folder(
-    registry: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     id: String,
 ) -> Result<(), String> {
-    registry
-        .run(move |adapter| {
-            let path = adapter.local_path(&id)?;
+    sources
+        .run(source, move |source| {
+            let path = source.adapter.local_path(&id)?;
             tauri_plugin_opener::reveal_item_in_dir(&path)
                 .map_err(|e| anyhow!("Could not show {}: {e}", path.display()))
         })
         .await
-}
-
-#[tauri::command]
-pub async fn set_adapter(
-    registry: State<'_, AdapterRegistry>,
-    name: String,
-    config: Value,
-) -> Result<(), String> {
-    registry.set(name, config).await
 }
 
 /// Lets the user choose a folder. None if they cancel.
@@ -237,25 +256,49 @@ mod tests {
     use tauri::async_runtime::block_on;
     use tempfile::tempdir;
 
-    fn root_id(registry: &AdapterRegistry) -> String {
-        block_on(registry.run(|adapter| adapter.root())).unwrap().id
+    fn open(
+        sources: &Sources,
+        name: &str,
+        config: Value,
+        shown: Option<u64>,
+    ) -> Result<Opened, String> {
+        block_on(sources.open(name.to_string(), config, shown))
     }
 
-    fn set(registry: &AdapterRegistry, name: &str, config: Value) -> Result<(), String> {
-        block_on(registry.set(name.to_string(), config))
+    fn open_folder(sources: &Sources, folder: &Path, shown: Option<u64>) -> u64 {
+        let opened = open(sources, "filesystem", json!({"path": folder}), shown);
+        opened.unwrap().source
     }
 
     #[test]
-    fn failed_set_adapter_keeps_the_old_one() {
+    fn json_matches_the_frontend_type() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "").unwrap();
+        let opened = open(
+            &Sources::default(),
+            "filesystem",
+            json!({"path": dir.path()}),
+            None,
+        );
+        let json = serde_json::to_value(opened.unwrap()).unwrap();
+        assert_eq!(json["source"], 1);
+        assert_eq!(json["children"]["total"], 1);
+        assert_eq!(json["children"]["nodes"][0]["label"], "a.txt");
+        assert_eq!(
+            json["children"]["nodes"][0]["parent_id"],
+            json["root"]["id"]
+        );
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_opened_is_an_error() {
         let dir = tempdir().unwrap();
         let file = dir.path().join("a.txt");
         std::fs::write(&file, "").unwrap();
         let empty_repo = tempdir().unwrap();
         git2::Repository::init(empty_repo.path()).unwrap();
 
-        let registry = AdapterRegistry::new(FilesystemAdapter::new(dir.path().to_path_buf()));
-        let before = root_id(&registry);
-
+        let sources = Sources::default();
         for (name, config, message) in [
             ("filesystem", json!({"path": file}), "Not a folder"),
             (
@@ -273,10 +316,12 @@ mod tests {
             ("git", json!({}), "Choose a git repository"),
             ("other", json!({}), "Unknown adapter"),
         ] {
-            let error = set(&registry, name, config).unwrap_err();
+            let error = open(&sources, name, config, None).err().unwrap();
             assert!(error.starts_with(message), "{error}");
-            assert_eq!(root_id(&registry), before);
         }
+        assert!(lock(&sources.opened).is_empty());
+        let error = block_on(sources.run(1, |source| source.adapter.root())).unwrap_err();
+        assert_eq!(error, "This folder is no longer open.");
     }
 
     #[test]
@@ -296,27 +341,35 @@ mod tests {
         }
     }
 
+    /// The user can go back before another folder has opened, or that can fail.
     #[test]
-    fn set_adapter_switches_folder() {
+    fn opening_another_folder_changes_nothing_for_the_open_one() {
         let (first, second) = (tempdir().unwrap(), tempdir().unwrap());
-        let registry = AdapterRegistry::new(FilesystemAdapter::new(first.path().to_path_buf()));
-        let before = root_id(&registry);
-        set(&registry, "filesystem", json!({"path": second.path()})).unwrap();
-        assert_ne!(root_id(&registry), before);
-    }
+        std::fs::write(first.path().join("a.txt"), "one").unwrap();
+        let sources = Sources::default();
+        let baseline = |id| block_on(sources.run(id, |s| Ok(s.baselines.current()))).unwrap();
+        let shown = open_folder(&sources, first.path(), None);
+        let before = baseline(shown);
 
-    #[test]
-    fn a_baseline_lasts_until_another_folder_is_opened() {
-        let (first, second) = (tempdir().unwrap(), tempdir().unwrap());
-        let registry = AdapterRegistry::new(FilesystemAdapter::new(first.path().to_path_buf()));
-        let open = |folder: &Path| {
-            set(&registry, "filesystem", json!({"path": folder})).unwrap();
-            block_on(registry.run_on_source(|source| Ok(source.baselines.current()))).unwrap()
+        // Never shown, as the user went back.
+        let other = open_folder(&sources, second.path(), Some(shown));
+        assert_ne!(other, shown);
+        assert_eq!(open_folder(&sources, first.path(), Some(shown)), shown);
+        assert!(Arc::ptr_eq(&before, &baseline(shown)));
+        let file = first.path().canonicalize().unwrap().join("a.txt");
+        let file = filesystem::real_path(&file).unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let read = |id| {
+            let file = file.clone();
+            block_on(sources.run(id, move |s| s.adapter.local_file(&file)))
         };
-        let baseline = open(first.path());
-        assert!(Arc::ptr_eq(&baseline, &open(first.path())));
-        assert!(!Arc::ptr_eq(&baseline, &open(second.path())));
-        assert!(!Arc::ptr_eq(&baseline, &open(first.path())));
+        assert!(read(shown).is_ok());
+        assert!(read(other).is_err());
+
+        // Shown, and then left for the first one again. That starts over.
+        let again = open_folder(&sources, first.path(), Some(other));
+        assert!(again != shown && again != other);
+        assert!(!Arc::ptr_eq(&before, &baseline(again)));
     }
 
     #[test]
@@ -328,10 +381,8 @@ mod tests {
             json!({"path": null}),
             json!({"path": " "}),
         ] {
-            let dir = tempdir().unwrap();
-            let registry = AdapterRegistry::new(FilesystemAdapter::new(dir.path().to_path_buf()));
-            set(&registry, "filesystem", config).unwrap();
-            assert_eq!(root_id(&registry), expected);
+            let opened = open(&Sources::default(), "filesystem", config, None);
+            assert_eq!(opened.unwrap().root.id, expected);
         }
     }
 }

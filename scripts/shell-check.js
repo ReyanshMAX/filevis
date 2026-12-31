@@ -46,7 +46,7 @@ async (page) => {
   check('cancelling the picker stays on the start screen', (await start.count()) === 1 && (await st()).root === undefined && (await page.locator('.failure').count()) === 0, await st());
   await page.evaluate((p) => { __desk.picks = p; }, LAMP); await button('Choose a project folder').click();
   check('choosing a folder opens it', (await at(LAMP)) && (await start.count()) === 0, await st());
-  check('and it is the only folder read at the top', (await asked()).filter(([n]) => n === 'set_adapter').length === 1, await asked());
+  check('and it is the only folder read at the top', (await asked()).filter(([n]) => n === 'open_source').length === 1, await asked());
 
   // The next run, recents, missing folders
   await page.reload(); check('the next run opens it straight away', (await at(LAMP)) && (await start.count()) === 0 && !(await asked()).some(([, p]) => p === '' || p === '/home/dev'), await asked());
@@ -70,6 +70,32 @@ async (page) => {
   await button('Remove from this list').click(); await page.reload(); await start.waitFor(); await wait(300); check('once removed, the next run asks without a complaint', (await page.locator('.failure').count()) === 0 && (await start.locator('li').count()) === 0);
   await fresh((p) => localStorage.setItem('atlas:last-source', JSON.stringify({ type: 'filesystem', path: p })), LAMP); check('a folder saved by an older version opens', await at(LAMP), await st());
   await button('Change folder').click(); check('and starts the list, once', (await start.locator('li').count()) === 1); await page.keyboard.press('Escape');
+
+  // An older version saved the home folder by itself, without a list
+  await fresh(() => localStorage.setItem('atlas:last-source', '{"type":"filesystem","path":""}')); check('a home folder nobody chose is not opened', (await start.count()) === 1 && (await st()).root === undefined && (await page.locator('.failure').count()) === 0, await st());
+  await button('Look around my home folder').click(); await at('/home/dev'); await page.reload(); check('once chosen, it is', (await at('/home/dev')) && (await start.count()) === 0, await st());
+
+  // Switching folders quickly. What is on screen must be what the backend serves, with the baseline it had.
+  await fresh((p) => localStorage.setItem('atlas:last-source', JSON.stringify({ type: 'filesystem', path: p })), `${LAMP}/src`); await at(`${LAMP}/src`); await wait(300);
+  const load = (path, ms = 0) => page.evaluate(([p, slow]) => { __desk.slow.set(p, slow); window.__load = import('/src/state/navigation.ts').then((n) => n.loadSource({ type: 'filesystem', path: p })); }, [path, ms]);
+  const loaded = () => page.evaluate(() => window.__load);
+  const served = () => page.evaluate(async (root) => {
+    const { adapter, store } = __atlas; const file = `${root}/light/dim.ts`; const said = [store.getState().currentRoot?.id, __desk.calls.filter(([n]) => n === 'watch_start').length];
+    for (const ask of [() => adapter.preview(file), () => adapter.changeCounts([file]), () => adapter.listChildren(root), () => adapter.diff(file)]) await ask().catch((e) => said.push(String(e)));
+    return [...said, __desk.compared];
+  }, `${LAMP}/src`);
+  const before = await served();
+  const stays = async (name) => { const now = await served(); check(name, now.join() === before.join() && now[0] === `${LAMP}/src`, { before, now }); };
+  await load(`${LAMP}/docs`, 600); await wait(150); await stays('while another folder opens, the open one is still served');
+  await load(`${LAMP}/src`); await loaded(); await wait(700); await stays('going back before it opened keeps the baseline');
+  await load(`${LAMP}/docs`, 600); await wait(150); await load('/home/dev/gone'); await loaded(); await wait(700); await stays('and so does a third folder that fails to open');
+  await page.evaluate((p) => { __desk.broken = p; }, `${LAMP}/docs`); await load(`${LAMP}/docs`); await loaded(); await wait(200); await stays('and one that fails while it is listed'); await page.evaluate(() => { __desk.broken = null; });
+  await load(`${LAMP}/src`); await loaded(); await wait(200); await stays('and opening the same folder again'); check('and nothing is left loading', (await st()).status === '', await st());
+  await load(`${LAMP}/docs`); await loaded(); await at(`${LAMP}/docs`); check('the other folder is served once it is open', (await page.evaluate((p) => __atlas.adapter.preview(p).then((v) => v.kind), `${LAMP}/docs/parts.md`)) === 'text');
+  await load(LAMP); await loaded(); await at(LAMP);
+
+  const parents = await page.evaluate(async () => { const { parentPath, isInside } = await import('/src/state/paths.ts'); const share = '\\\\nas\\work\\'; return [...['a.txt', 'sub\\a.txt', ''].map((p) => parentPath(share + p)), parentPath('C:\\a.txt'), parentPath('C:\\'), parentPath('/a'), parentPath('/a/b'), isInside(`${share}a.txt`, share)]; });
+  check('the top of a drive or a share keeps its separator', parents.join() === '\\\\nas\\work\\,\\\\nas\\work\\sub,\\\\nas\\work\\,C:\\,C:\\,/,/a,true', parents);
 
   // Outline
   await row('src').click(); await at(`${LAMP}/src`); await row('light').click(); await at(`${LAMP}/src/light`);

@@ -118,7 +118,7 @@ async (page) => {
   });
   check('text on every line has a contrast of 4.5 or more', Math.min(...contrast) >= 4.5, contrast);
   await page.evaluate(() => __diff('src/light/dim.ts', 2, 1, { base: '4b825dc' })); await edit('src/light/dim.ts');
-  check('a repo without commits says so', await until(() => /There was no commit yet/.test(document.querySelector('.base').innerText)) && !/cut short|too long/i.test(await text('.changes')), await text('.base'));
+  check('a repo without commits says so', await until(() => /had no commits when Atlas started watching/.test(document.querySelector('.base').innerText)) && !/cut short|too long/i.test(await text('.changes')), await text('.base'));
   await page.evaluate(() => __diff('src/light/dim.ts', 1, 1, { hunks: [[__line('same', 1, 1, 'one'), __line('removed', 2, null, 'end'), __line('added', null, 2, 'end')]] })); await edit('src/light/dim.ts');
   check('a change of only the line ending is explained', await until(() => /differ in how they end/.test(document.querySelector('.changes').innerText)), await text('.changes'));
   await page.evaluate(() => __diff('src/light/dim.ts', 900, 1)); await edit('src/light/dim.ts');
