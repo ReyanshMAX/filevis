@@ -69,7 +69,7 @@ async (page) => {
   await page.keyboard.press('Backspace'); await wait(200); check('back at top does nothing', (await st()).phase === 'idle');
 
   await click('archive'); await idle(); s = await st(); check('empty folder opens and says so', s.root === 'archive' && s.nodes === 0 && /empty/.test(s.status), s); await shot('empty');
-  await page.mouse.click(...(await page.evaluate(() => [innerWidth / 2, innerHeight / 2]))); await idle(); check('centre click leaves empty folder', (await st()).root === 'atlas-sample', await st());
+  await page.mouse.click(...(await page.evaluate(() => { const { x, y } = __atlas.spotOf(__atlas.store.getState().currentRoot); return [x, y]; }))); await idle(); check('centre click leaves empty folder', (await st()).root === 'atlas-sample', await st());
 
   await click('README.md'); await wait(500); s = await st(); check('file click opens panel', s.detail === 'README.md' && (await page.locator('.preview pre').count()) === 1, s);
   await page.keyboard.press('Escape'); check('Escape closes panel', (await st()).detail === null);
