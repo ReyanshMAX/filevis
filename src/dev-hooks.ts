@@ -7,7 +7,9 @@ import * as rig from './scene/camera-rig';
 import { glowOf } from './scene/edit-glow';
 import { marker } from './scene/EditMarker';
 import { positionsMap } from './scene/positions-map';
+import * as viewport from './scene/viewport';
 import * as activity from './state/activity';
+import * as review from './state/review';
 import * as searchIndex from './state/search-index';
 import { useAtlasStore } from './state/store';
 
@@ -21,7 +23,9 @@ Object.assign(window, {
     marker,
     rig,
     positionsMap,
+    review,
     searchIndex,
     store: useAtlasStore,
+    viewport,
   },
 });
