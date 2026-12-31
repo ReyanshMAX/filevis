@@ -95,11 +95,7 @@
   color: var(--dim);
 }
 
-/* A lower bound on specificity: the column this sits in may set another limit. */
-:where(.activity) {
-  max-height: 45vh;
-}
-
+/* The column it sits in limits its height. The list then scrolls below its heading. */
 .activity {
   display: flex;
   flex-direction: column;

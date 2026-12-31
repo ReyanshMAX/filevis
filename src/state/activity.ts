@@ -146,8 +146,8 @@ export function outcomeOf(edit: RecentEdit, count: ChangeCount | null | undefine
   // Saving over a file can look like a new one. Removed lines show that it was there before.
   const isNew = edit.isNew && !count?.removed;
   if (edit.kind === 'removed') return isNew ? 'gone' : 'deleted';
-  if (isNew) return 'created';
-  return count && count.added + count.removed === 0 ? 'same' : 'edited';
+  if (count && count.added + count.removed === 0) return 'same';
+  return isNew ? 'created' : 'edited';
 }
 
 /** False when a file ended up as it was before it was edited. */

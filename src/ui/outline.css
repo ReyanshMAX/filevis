@@ -1,0 +1,142 @@
+.outline,
+.outline-hidden {
+  display: flex;
+  flex-direction: column;
+  width: 17rem;
+  max-width: 100%;
+}
+
+.outline {
+  flex: 0 1 auto;
+  min-height: 6rem;
+  /* Denser than --glass: names in the scene pass right behind these short lines. */
+  background: rgb(4 14 24 / 0.95);
+  border: 1px solid var(--edge);
+  pointer-events: auto;
+}
+
+.outline > button,
+.outline-hidden > button {
+  align-self: start;
+  padding: 0.2rem 0.6rem;
+}
+
+.outline > button {
+  width: 100%;
+  padding: 0.3rem 0.75rem;
+  color: var(--dim);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgb(26 95 111 / 0.5);
+  border-radius: 0;
+}
+
+.outline > button:hover {
+  color: var(--light);
+  background: rgb(76 223 233 / 0.12);
+}
+
+.outline > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.outline > p {
+  flex: none;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.9rem;
+  color: var(--dim);
+  border-top: 1px solid rgb(26 95 111 / 0.5);
+}
+
+.tree {
+  --row: 26px;
+
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+
+/* The row it points at is marked instead. */
+.tree:focus-visible {
+  outline: none;
+}
+
+.tree > div {
+  position: relative;
+}
+
+.tree [role='treeitem'] {
+  position: absolute;
+  left: 0;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  width: 100%;
+  height: var(--row);
+  padding-right: 0.75rem;
+  cursor: pointer;
+}
+
+/* The shapes and colours these have in the scene. */
+.tree [role='treeitem']::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 1px;
+}
+
+.tree .folder::before {
+  background: #2196f3;
+  border-radius: 50%;
+}
+
+.tree .file::before {
+  width: 7px;
+  height: 7px;
+  background: var(--cyan);
+}
+
+.tree .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree .open {
+  font-weight: 600;
+  background: rgb(33 150 243 / 0.28);
+}
+
+.tree .lit {
+  background: rgb(255 245 225 / 0.18);
+}
+
+.tree [aria-selected='true'] {
+  color: var(--amber);
+}
+
+.tree .active {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+
+.tree .edited {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--live);
+  border-radius: 50%;
+}
+
+@media (forced-colors: active) {
+  .tree .open,
+  .tree .lit {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+}

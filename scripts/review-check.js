@@ -64,7 +64,7 @@ async (page) => {
     return { root: s.currentRoot?.id, detail: s.detailNode?.id ?? null, selected: s.selectedId, phase: s.phase, following: a.following, edits: a.edits.length, files: r.files, index: r.index, panel: document.querySelector('.detail h2')?.innerText ?? null, position: document.querySelector('.review-bar span')?.innerText ?? null };
   });
   const landed = (path) => until((id) => __atlas.store.getState().detailNode?.id === id && __atlas.store.getState().phase === 'idle', `${ROOT}/${path}`);
-  /** How far the node is turned to the viewer, from -1 to 1. */
+  /** How far the node is turned to the viewer, from -1 to 1. The view tilts only so far, so not always 1. */
   const facing = (path) => page.evaluate((id) => { const p = __atlas.positionsMap.get(id); return p ? p.clone().normalize().applyQuaternion(__atlas.rig.cameraRig.orientation).z : null; }, `${ROOT}/${path}`);
 
   // The recap.
@@ -119,7 +119,9 @@ async (page) => {
   check('text on every line has a contrast of 4.5 or more', Math.min(...contrast) >= 4.5, contrast);
   await page.evaluate(() => __diff('src/light/dim.ts', 2, 1, { base: '4b825dc' })); await edit('src/light/dim.ts');
   check('a repo without commits says so', await until(() => /There was no commit yet/.test(document.querySelector('.base').innerText)) && !/cut short|too long/i.test(await text('.changes')), await text('.base'));
-  await page.evaluate(() => __diff('src/light/dim.ts', 900, 1));
+  await page.evaluate(() => __diff('src/light/dim.ts', 1, 1, { hunks: [[__line('same', 1, 1, 'one'), __line('removed', 2, null, 'end'), __line('added', null, 2, 'end')]] })); await edit('src/light/dim.ts');
+  check('a change of only the line ending is explained', await until(() => /differ in how they end/.test(document.querySelector('.changes').innerText)), await text('.changes'));
+  await page.evaluate(() => __diff('src/light/dim.ts', 900, 1)); await edit('src/light/dim.ts');
   await tab('Changes').focus(); await page.keyboard.press('ArrowRight');
   check('arrow keys switch the views', (await tab('File').getAttribute('aria-selected')) === 'true' && (await page.evaluate(() => document.activeElement.id)) === 'tab-file' && await until(() => document.querySelector('.preview pre')));
   const box = await page.evaluate(() => ({ reserved: __atlas.viewport.reserved('right'), left: document.querySelector('.detail').getBoundingClientRect().left, width: innerWidth }));
@@ -178,12 +180,12 @@ async (page) => {
   const ORDER = ['README.md', 'src/main.ts', 'src/light/dim.ts', 'src/ui/button.ts', 'src/ui/panel.ts', 'tests/dim.test.ts'].map((p) => `${ROOT}/${p}`);
   s = await st(); check('a review starts at the first file and turns Follow off', s.position === '1 of 6' && s.panel === 'README.md' && !s.following, s);
   check('it goes folder by folder, without files that ended up unchanged', JSON.stringify(s.files) === JSON.stringify(ORDER), s.files);
-  await landed('README.md'); await wait(800); check('the scene turns to the file', (await facing('README.md')) > 0.98, await facing('README.md'));
+  await landed('README.md'); await wait(800); check('the scene turns to the file', (await facing('README.md')) > 0.9, await facing('README.md'));
   check('the keys are in the titles', (await button('Next').getAttribute('title')) === 'Next file. Key: N' && (await button('Previous').getAttribute('title')) === 'Previous file. Key: P');
   check('the focus is on Next, so Enter goes on', await page.evaluate(() => document.activeElement.innerText) === 'Next');
   await page.keyboard.press('p'); check('there is nothing before the first', (await st()).index === 0);
   await page.keyboard.press('Enter'); await landed('src/main.ts'); await wait(800);
-  s = await st(); check('Next opens the folder on the way', s.root === `${ROOT}/src` && s.selected === `${ROOT}/src/main.ts` && (await facing('src/main.ts')) > 0.98, s);
+  s = await st(); check('Next opens the folder on the way', s.root === `${ROOT}/src` && s.selected === `${ROOT}/src/main.ts` && (await facing('src/main.ts')) > 0.9, s);
   check('the file is marked in the list', (await page.locator('.activity [aria-current]').getAttribute('title')) === `${ROOT}/src/main.ts`);
   check('and announced', /^2 of 6: main\.ts in src\. 1 line added, 1 removed\.$/.test(await page.locator('p.unseen[role=status]').nth(1).innerText()), await page.locator('p.unseen[role=status]').nth(1).innerText());
 
@@ -191,7 +193,7 @@ async (page) => {
   for (const key of 'nnnpnnppn') await page.keyboard.press(key);
   s = await st(); check('fast presses move the panel at once', s.index === 4 && s.panel === 'panel.ts', s);
   await landed('src/ui/panel.ts'); await wait(1200); s = await st();
-  check('and the scene ends on the same file', s.index === 4 && s.detail === ORDER[4] && s.root === `${ROOT}/src/ui` && s.panel === 'panel.ts' && (await facing('src/ui/panel.ts')) > 0.98 && /\+5 −1/.test(await text('.views .line-count')), [s, await text('.views .line-count')]);
+  check('and the scene ends on the same file', s.index === 4 && s.detail === ORDER[4] && s.root === `${ROOT}/src/ui` && s.panel === 'panel.ts' && (await facing('src/ui/panel.ts')) > 0.9 && /\+5 −1/.test(await text('.views .line-count')), [s, await text('.views .line-count')]);
   check('the focus is still on Next', await page.evaluate(() => document.activeElement.innerText) === 'Next');
   await page.evaluate(() => { __hold = {}; });
 

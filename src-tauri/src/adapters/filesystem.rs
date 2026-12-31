@@ -24,12 +24,20 @@ pub struct FilesystemAdapter {
 
 impl FilesystemAdapter {
     pub fn new(root_path: PathBuf) -> Self {
-        let root_path = match root_path.canonicalize() {
-            Ok(path) => PathBuf::from(strip_verbatim(&path.to_string_lossy())),
-            // Kept as is, so that `root` can report what is wrong with it.
-            Err(_) => root_path,
-        };
+        // Kept as is on failure, so that `root` can report what is wrong with it.
+        let root_path = real_path(&root_path).unwrap_or(root_path);
         Self { root_path }
+    }
+
+    /// Judges only the text of the id. The path need not exist.
+    fn path_below_root(&self, id: &str) -> Result<PathBuf> {
+        let path = path::absolute(strip_verbatim(id)).unwrap_or_default();
+        // On Windows, `absolute` has already resolved any `..`.
+        let goes_up = path.components().any(|part| part == Component::ParentDir);
+        if goes_up || !path.starts_with(&self.root_path) {
+            bail!("This is outside the opened folder: {id}");
+        }
+        Ok(path)
     }
 }
 
@@ -107,15 +115,48 @@ impl Adapter for FilesystemAdapter {
 
     /// A link is returned as itself, even if its target is outside the opened folder.
     fn local_path(&self, id: &str) -> Result<PathBuf> {
-        let path = path::absolute(strip_verbatim(id)).unwrap_or_default();
-        // On Windows, `absolute` has already resolved any `..`.
-        let goes_up = path.components().any(|part| part == Component::ParentDir);
-        if goes_up || !path.starts_with(&self.root_path) {
-            bail!("This is outside the opened folder: {id}");
-        }
+        let path = self.path_below_root(id)?;
         fs::symlink_metadata(&path).map_err(|e| describe_io_error(&e, &path))?;
         Ok(path)
     }
+
+    fn local_file(&self, id: &str) -> Result<PathBuf> {
+        let path = self.path_below_root(id)?;
+        if path == self.root_path {
+            return Ok(path);
+        }
+        let folder = nearest_existing_folder(&path).map_err(|e| describe_io_error(&e, &path))?;
+        let real_folder = real_path(folder).map_err(|e| describe_io_error(&e, folder))?;
+        if !real_folder.starts_with(&self.root_path) {
+            bail!("This is outside the opened folder: {id}");
+        }
+        // Nothing below that folder exists, except perhaps the file itself.
+        Ok(real_folder.join(path.strip_prefix(folder)?))
+    }
+}
+
+/// `canonicalize`, in the form used for ids.
+pub(crate) fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let path = path.canonicalize()?;
+    Ok(PathBuf::from(strip_verbatim(&path.to_string_lossy())))
+}
+
+/// Skips folders that are gone. A link counts as existing even if its target is gone, so
+/// that no link is mistaken for a folder that was deleted.
+pub(crate) fn nearest_existing_folder(path: &Path) -> io::Result<&Path> {
+    for folder in path.ancestors().skip(1) {
+        match fs::symlink_metadata(folder) {
+            Ok(_) => return Ok(folder),
+            Err(e) if is_missing(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ErrorKind::NotFound.into())
+}
+
+/// Also when a folder on the way has been replaced by a file.
+pub(crate) fn is_missing(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// Removes the `\\?\` prefix that `canonicalize` adds on Windows.
@@ -131,7 +172,7 @@ pub(crate) fn strip_verbatim(path: &str) -> String {
     }
 }
 
-fn describe_io_error(error: &io::Error, path: &Path) -> anyhow::Error {
+pub(crate) fn describe_io_error(error: &io::Error, path: &Path) -> anyhow::Error {
     let path = path.display();
     match error.kind() {
         ErrorKind::NotFound => anyhow!("Not found: {path}"),
@@ -459,6 +500,89 @@ mod tests {
 
         let error = adapter.local_path(&below("missing")).unwrap_err();
         assert!(error.to_string().starts_with("Not found: "));
+    }
+
+    #[test]
+    fn local_file_may_be_gone_but_stays_inside_the_root() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.txt"), "").unwrap();
+        fs::write(dir.path().join("secret.txt"), "").unwrap();
+        let adapter = FilesystemAdapter::new(root);
+        let root = PathBuf::from(adapter.root().unwrap().id);
+        let local_file = |id: &Path| adapter.local_file(&id.to_string_lossy());
+
+        assert_eq!(local_file(&root).unwrap(), root);
+        for name in ["a.txt", "gone.txt", "gone/deeper/b.txt", "a.txt/b.txt"] {
+            assert_eq!(local_file(&root.join(name)).unwrap(), root.join(name));
+        }
+        for outside in [
+            root.join("../secret.txt"),
+            root.join("gone/../../secret.txt"),
+            root.join(".."),
+            dir.path().join("root-gone"),
+            dir.path().to_path_buf(),
+            PathBuf::from("a.txt"),
+            PathBuf::new(),
+        ] {
+            let error = local_file(&outside).unwrap_err().to_string();
+            assert!(error.starts_with("This is outside the opened"), "{error}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_file_does_not_follow_links_out_of_the_root() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let (root, outside) = (dir.path().join("root"), dir.path().join("outside"));
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "").unwrap();
+        let adapter = FilesystemAdapter::new(root);
+        let root = PathBuf::from(adapter.root().unwrap().id);
+        symlink(root.join("sub"), root.join("in")).unwrap();
+        symlink(&outside, root.join("out")).unwrap();
+        symlink("../outside", root.join("sub/out")).unwrap();
+        symlink(outside.join("later"), root.join("dangling")).unwrap();
+        symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+        let local_file = |name: &str| adapter.local_file(&root.join(name).to_string_lossy());
+
+        assert_eq!(local_file("in/a.txt").unwrap(), root.join("sub/a.txt"));
+        // The link itself, not what it points to.
+        assert_eq!(local_file("link.txt").unwrap(), root.join("link.txt"));
+        for name in ["out/secret.txt", "out/gone/a.txt", "dangling/a.txt"] {
+            assert!(local_file(name).is_err(), "{name}");
+        }
+        symlink(&outside, root.join("sub/again")).unwrap();
+        let error = local_file("in/again/secret.txt").unwrap_err().to_string();
+        assert!(error.starts_with("This is outside the opened"), "{error}");
+    }
+
+    /// Links to folders that every Windows account can make.
+    #[cfg(windows)]
+    #[test]
+    fn local_file_does_not_follow_junctions_out_of_the_root() {
+        let dir = tempdir().unwrap();
+        let (root, outside) = (dir.path().join("root"), dir.path().join("outside"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "").unwrap();
+        let link = root.join("out");
+        run_cmd(&[
+            "mklink",
+            "/J",
+            &link.to_string_lossy(),
+            &outside.to_string_lossy(),
+        ]);
+        let adapter = FilesystemAdapter::new(root);
+        let root = PathBuf::from(adapter.root().unwrap().id);
+        for name in ["secret.txt", "gone.txt"] {
+            let id = root.join("out").join(name);
+            let error = adapter.local_file(&id.to_string_lossy()).unwrap_err();
+            assert!(error.to_string().starts_with("This is outside the opened"));
+        }
     }
 
     #[test]

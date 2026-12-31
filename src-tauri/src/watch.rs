@@ -3,7 +3,7 @@
 //! `notify` calls [`Translator`] on its own thread. That drops noise and queues the rest for a
 //! second thread, which merges changes in a [`Batch`] and hands each batch to a callback.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +19,7 @@ use serde::Serialize;
 use tauri::{ipc::Channel, State};
 
 use crate::adapters::filesystem::{has_hidden_attribute, require_folder, strip_verbatim};
+use crate::diff::Baseline;
 use crate::ipc::AdapterRegistry;
 
 /// A batch is sent once nothing has changed for this long...
@@ -100,9 +101,14 @@ pub async fn watch_start(
 ) -> Result<u64, String> {
     let id = watches.next_id();
     let watch = adapters
-        .run(move |adapter| {
-            let root = adapter.local_path(&root)?;
-            Watch::start(&root, move |edits| on_edits.send(edits).is_ok())
+        .run_on_source(move |source| {
+            let root = source.adapter.local_path(&root)?;
+            let baseline = Arc::new(Baseline::default());
+            let watch = Watch::start(&root, baseline.clone(), move |edits| {
+                on_edits.send(edits).is_ok()
+            })?;
+            source.baselines.replace(id, baseline);
+            Ok(watch)
         })
         .await?;
     watches.activate(id, watch);
@@ -124,12 +130,15 @@ struct Watch {
 }
 
 impl Watch {
-    /// `root` must be the root id of a `FilesystemAdapter`.
+    /// `root` must be the root id of a `FilesystemAdapter`. `baseline` gets the current
+    /// commit of its repo now, and that of any other repo when a file in it is first edited.
     fn start(
         root: &Path,
+        baseline: Arc<Baseline>,
         on_edits: impl FnMut(Vec<FileEdit>) -> bool + Send + 'static,
     ) -> Result<Self> {
         require_folder(root)?;
+        baseline.pin_repo_at(root);
         let (queue, changes) = sync_channel(MAX_QUEUED);
         let watcher = open_watcher(root, &queue)
             .map_err(|e| anyhow!("Could not watch {}: {e}", root.display()))?;
@@ -142,7 +151,7 @@ impl Watch {
             .name("file edits".to_string())
             .spawn({
                 let watcher = watcher.clone();
-                move || deliver(batch, &changes, &watcher, on_edits)
+                move || deliver(batch, &changes, &watcher, &baseline, on_edits)
             })?;
         Ok(Self { watcher })
     }
@@ -154,7 +163,7 @@ impl Drop for Watch {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -281,21 +290,34 @@ fn deliver(
     mut batch: Batch,
     changes: &Receiver<Change>,
     watcher: &SharedWatcher,
+    baseline: &Baseline,
     mut on_edits: impl FnMut(Vec<FileEdit>) -> bool,
 ) {
+    // Folders whose repo was looked up for this batch.
+    let mut looked_up = HashSet::new();
     loop {
         let next = match batch.due() {
             None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(due) => changes.recv_timeout(due.saturating_duration_since(Instant::now())),
         };
         match next {
-            Ok(change) => batch.add(change),
+            Ok(change) => {
+                // Not when the batch is sent, as the edit can be committed before that.
+                if let Some(folder) = change.path.parent() {
+                    if !looked_up.contains(folder) {
+                        looked_up.insert(folder.to_path_buf());
+                        baseline.pin_repo_of(&change.path);
+                    }
+                }
+                batch.add(change);
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if batch.due().is_none_or(|due| due > Instant::now()) {
             continue;
         }
+        looked_up.clear();
         let edits = batch.take_edits();
         if lock(watcher).is_none() {
             return;
@@ -583,7 +605,9 @@ mod tests {
 
         fn watch(&self) -> (Watch, Receiver<Vec<FileEdit>>) {
             let (sender, batches) = channel();
-            let watch = Watch::start(&self.root, move |edits| sender.send(edits).is_ok());
+            let watch = Watch::start(&self.root, Arc::default(), move |edits| {
+                sender.send(edits).is_ok()
+            });
             (watch.unwrap(), batches)
         }
 
@@ -641,7 +665,7 @@ mod tests {
         let (called, calls) = channel();
         let probe = Arc::new(());
         let weak = Arc::downgrade(&probe);
-        let watch = Watch::start(&folder.root, move |_| {
+        let watch = Watch::start(&folder.root, Arc::default(), move |_| {
             let _probe = &probe;
             let _ = called.send(());
             keep_going
@@ -969,6 +993,43 @@ mod tests {
         assert_eq!(batch.take_edits()[0].id, file.id);
     }
 
+    /// The commits come as soon as the watcher can know about the edits.
+    #[test]
+    fn edits_are_compared_with_the_commit_before_them() {
+        use crate::diff::{
+            tests::{commit_all, count_of, init},
+            Comparer,
+        };
+        let folder = Folder::new();
+        folder.write("a.txt");
+        let repo = init(&folder.root);
+        commit_all(&repo);
+        // Known only once a file in it is edited.
+        folder.write("nested/b.txt");
+        let nested = init(&folder.path("nested"));
+        commit_all(&nested);
+
+        let baseline = Arc::new(Baseline::default());
+        let (sender, batches) = channel();
+        let _watch = Watch::start(&folder.root, baseline.clone(), move |edits| {
+            sender.send(edits).is_ok()
+        });
+        fs::write(folder.path("a.txt"), "edited").unwrap();
+        fs::write(folder.path("nested/b.txt"), "edited").unwrap();
+        // Less than it takes to send a batch.
+        thread::sleep(QUIET / 2);
+        assert!(batches.try_recv().is_err());
+        commit_all(&nested);
+        folder.edits_so_far(&batches);
+
+        let adapter = FilesystemAdapter::new(folder.root.clone());
+        let mut comparer = Comparer::new(&adapter, &baseline);
+        for name in ["a.txt", "nested/b.txt"] {
+            let diff = comparer.compare(&folder.path(name).to_string_lossy(), 10);
+            assert_eq!(count_of(&diff.unwrap()), Some((1, 1)), "{name}");
+        }
+    }
+
     #[test]
     fn a_late_stop_does_not_end_a_newer_watch() {
         let folder = Folder::new();
@@ -1017,7 +1078,9 @@ mod tests {
         let folder = Folder::new();
         folder.write("a.txt");
         for (name, message) in [("missing", "Not found: "), ("a.txt", "Not a folder: ")] {
-            let error = Watch::start(&folder.path(name), |_| true).err().unwrap();
+            let error = Watch::start(&folder.path(name), Arc::default(), |_| true)
+                .err()
+                .unwrap();
             assert!(error.to_string().starts_with(message), "{error}");
         }
     }
