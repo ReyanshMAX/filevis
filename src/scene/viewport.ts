@@ -23,8 +23,10 @@ const listeners = new Set<() => void>();
 /** Keep `px` pixels at a side for a panel, measured from the window edge. Returns the undo. */
 export function reserve(name: string, side: Side, px: number): () => void {
   const reservation = { side, px };
+  const before = reservations.get(name);
   reservations.set(name, reservation);
-  for (const listener of listeners) listener();
+  // Panels reserve again whenever they are measured. Mostly nothing has changed.
+  if (before?.side !== side || before.px !== px) for (const listener of listeners) listener();
   return () => {
     // A panel may have reserved again under the same name before this runs.
     if (reservations.get(name) !== reservation) return;
