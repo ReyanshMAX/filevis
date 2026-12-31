@@ -61,6 +61,10 @@ const UI = {
   noCommits: /had no commits when Atlas started watching/,
   leader: '.leader polyline',
   liveEdits: /^Live edits on/,
+  liveEditsOff: /^Live edits off/,
+  startOver: /^Start over/,
+  keep: /^Keep/,
+  clear: /^Clear$/,
 };
 const SIZES = [
   [1400, 900],
@@ -776,6 +780,38 @@ async function review(baselines) {
 }
 
 /** A folder without git. The agent makes the repository and commits all its work. */
+/** Off is a pause. Start over compares with the latest commit from then on. */
+async function pauseAndStartOver() {
+  const file = path.join(project, 'src/settings.ts');
+  if (await find(UI.panel)) await key('\uE00C');
+  const before = await recap();
+  await click(UI.liveEdits);
+  await until('live edits to be off', () => find(UI.liveEditsOff));
+  check('turning Live edits off keeps the list', same(await recap(), before), await recap());
+  await click(UI.liveEditsOff);
+  await until('live edits to be on', () => find(UI.liveEdits));
+  fs.appendFileSync(file, '// After the pause\n');
+  const added = before[file]?.added + 1;
+  check(
+    'turning it on again goes on with the same baseline',
+    await settles(async () => (await recap())[file]?.added === added),
+    [before[file], (await recap())[file]]
+  );
+
+  commit(project, 'Before the next task');
+  await click(UI.startOver);
+  await until('it to ask', () => find(UI.keep));
+  check('Start over asks first', same(Object.keys(await recap()), Object.keys(before)));
+  await click(UI.clear);
+  check('and then empties the list', await settles(async () => !Object.keys(await recap()).length));
+  fs.appendFileSync(file, '// The next task\n');
+  check(
+    'after that only new changes count',
+    await settles(async () => same(await recap(), { [file]: { added: 1, removed: 0 } })),
+    await recap()
+  );
+}
+
 async function ownRepository() {
   const bench = path.join(temp, 'bench');
   const at = (name) => path.join(bench, name);
@@ -1031,6 +1067,7 @@ await part('1. The first run asks for a folder', firstRun);
 await quit().catch(() => {});
 await part('1. The next run opens it', secondRun);
 await part('2. Every change is listed and matches git diff', () => review(baselines));
+await part('2. Pause and start over', pauseAndStartOver);
 await part('2. A repository the agent makes itself', ownRepository);
 await part('3. The folder beside this one', outline);
 await part('4. The scene stays upright', upright);

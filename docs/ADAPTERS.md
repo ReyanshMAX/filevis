@@ -113,27 +113,30 @@ async fn adapter_root(adapter: State<'_, AdapterRegistry>) -> Result<Node, Strin
 
 #[tauri::command]
 async fn adapter_list_children(
-    adapter: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     parent_id: String,
 ) -> Result<AdapterResult, String>;
 
 #[tauri::command]
 async fn adapter_get_node(
-    adapter: State<'_, AdapterRegistry>,
+    sources: State<'_, Sources>,
+    source: u64,
     id: String,
 ) -> Result<Node, String>;
 
 #[tauri::command]
-async fn set_adapter(
-    registry: State<'_, AdapterRegistry>,
+async fn open_source(
+    sources: State<'_, Sources>,
     name: String,
     config: serde_json::Value,
-) -> Result<(), String>;
+    shown: Option<u64>,
+) -> Result<Opened, String>;
 ```
 
 Also there: `adapter_preview`, `open_in_app` and `reveal_in_folder`. `watch.rs` has `watch_start` and `watch_stop`, and `diff.rs` has `diff_file` and `diff_counts`, which compare files with git.
 
-The `AdapterRegistry` holds the currently-active adapter behind a `tokio::sync::RwLock`. `set_adapter` swaps it out. In the frontend, `src/adapters/tauri-adapter.ts` calls `invoke()` for every adapter, and `sample-adapter.ts` stands in for it in a browser.
+There is no active adapter. `open_source` opens one and returns its number with the root and its contents, and every other command says which source it means. So a folder that is slow or fails to open never affects the one on screen, and each source keeps its own git baselines. `shown` is the source on screen, which has to stay. In the frontend, `src/adapters/tauri-adapter.ts` calls `invoke()` for every adapter, and `sample-adapter.ts` stands in for it in a browser.
 
 ---
 
@@ -155,7 +158,7 @@ impl FilesystemAdapter {
 }
 ```
 
-Passed in via `set_adapter` with config `{ "path": "/Users/me/Projects" }`.
+Passed in via `open_source` with config `{ "path": "/Users/me/Projects" }`.
 
 ### list_children behavior
 
