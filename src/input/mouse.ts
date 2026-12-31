@@ -7,6 +7,8 @@ import { useAtlasStore } from '../state/store';
 
 const DRAG_THRESHOLD_PX = 6;
 const KEY_ROTATE_PX = 60;
+/** Where arrow keys belong to the panel instead of the scene. */
+const OWN_ARROWS = '.detail, .outline, dialog, [role="dialog"]';
 
 /**
  * Rotation (drag, arrow keys), zoom (wheel, +/-), back (right-click, Backspace).
@@ -75,8 +77,8 @@ export function useMouseInput(canvasRef: React.RefObject<HTMLElement | null>) {
 
     function onKeyDown(e: KeyboardEvent) {
       if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      // Arrow keys scroll a focused preview.
-      if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest('.detail'))
+      // Arrow keys scroll a focused preview, and move through the outline.
+      if (e.key.startsWith('Arrow') && e.target instanceof Element && e.target.closest(OWN_ARROWS))
         return;
       switch (e.key) {
         case 'Backspace':

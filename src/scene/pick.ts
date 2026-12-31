@@ -1,46 +1,15 @@
 /** Finds nodes by where they are on screen, for input that has no DOM events of its own. */
-import * as THREE from 'three';
 import { useAtlasStore } from '../state/store';
 import type { Node } from '../state/types';
-import { cameraRig } from './camera-rig';
-import { nodeScales } from './instance-overrides';
 import { labelAt } from './Labels';
-import { crowdScale, nodeSize } from './node-visuals';
-import { positionsMap } from './positions-map';
+import { spotOf } from './spot';
 
-export const FOV = 62;
+export { spotOf };
+
 /** The centre has to be hit, not just approached: hands rest there, and it goes up a level. */
 const CENTRE_SLACK = 4;
 /** Lead another node needs to take over from the one already aimed at, in pixels. */
 const KEEP = 26;
-const _v = new THREE.Vector3();
-
-interface Spot {
-  x: number;
-  y: number;
-  radius: number;
-  /** Towards the viewer, from -5 at the back of the sphere to 5 at the front. */
-  depth: number;
-}
-
-/** Where a node is in viewport pixels. Null while it is hidden or behind the camera. */
-export function spotOf(node: Node): Spot | null {
-  const { currentRoot, currentNodes } = useAtlasStore.getState();
-  const pos = positionsMap.get(node.id);
-  if (!pos || (nodeScales.get(node.id) ?? 1) < 0.5) return null;
-  _v.copy(pos).applyQuaternion(cameraRig.orientation);
-  const half = window.innerHeight / 2;
-  const focal = half / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-  const perUnit = focal / (cameraRig.distance - _v.z);
-  if (perUnit <= 0) return null;
-  const scale = node.id === currentRoot?.id ? 1.35 : crowdScale(currentNodes.length);
-  return {
-    x: window.innerWidth / 2 + _v.x * perUnit,
-    y: half - _v.y * perUnit,
-    radius: nodeSize(node) * scale * perUnit,
-    depth: _v.z,
-  };
-}
 
 /**
  * The node nearest to a point in viewport pixels, within `slack` pixels of its edge. Names

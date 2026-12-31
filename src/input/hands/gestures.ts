@@ -14,6 +14,7 @@ import { cameraRig } from '../../scene/camera-rig';
 import { nodeEmissive, nodeScales } from '../../scene/instance-overrides';
 import { pickNode } from '../../scene/pick';
 import { isOpenable } from '../../state/open-externally';
+import { useShell } from '../../state/shell';
 import { useAtlasStore } from '../../state/store';
 import { isContainer } from '../../state/types';
 import type { Node } from '../../state/types';
@@ -77,6 +78,22 @@ function fileOfPanelAt(x: number, y: number): string | null {
   return inside ? file.id : null;
 }
 
+/** Where a hand has just shown a file. */
+let stayed: { hand: Hand; id: string; x: number; y: number } | null = null;
+
+/**
+ * The file a hand has just shown, for as long as the hand stays where it was. Its panel makes
+ * the scene move over, and closing the hand again must not take whatever came by instead.
+ */
+function fileStayedOn(hand: Hand): string | null {
+  if (stayed?.hand !== hand) return null;
+  const { id, x, y } = stayed;
+  const isShown = useAtlasStore.getState().detailNode?.id === id;
+  if (isShown && Math.hypot(hand.x - x, hand.y - y) < DRAG_START_PX) return id;
+  stayed = null;
+  return null;
+}
+
 export class Hand {
   /** Cursor in viewport pixels. */
   x = 0;
@@ -138,6 +155,7 @@ export class Hand {
 
   takeAim(now: number): void {
     this.aim =
+      fileStayedOn(this) ??
       fileOfPanelAt(this.x, this.y) ??
       pickNode(this.x, this.y, AIM_SLACK_PX, { keep: this.aim })?.id ??
       null;
@@ -170,7 +188,9 @@ type Mode =
       progress: number;
     }
   /** Something was triggered. Nothing more until every hand has opened. */
-  | { name: 'spent' };
+  | { name: 'spent' }
+  /** A window is open over the scene. */
+  | { name: 'blocked' };
 
 let hands: Hand[] = [];
 let mode: Mode = { name: 'idle' };
@@ -254,9 +274,10 @@ function select(node: Node): void {
 }
 
 /** A hand closed on a node at `closedAt` and has opened again. */
-function letGoOn(node: Node, closedAt: number, now: number): void {
+function letGoOn(node: Node, hand: Hand, closedAt: number, now: number): void {
   if (node.id !== shownFile()?.id) {
     select(node);
+    stayed = { hand, id: node.id, x: hand.x, y: hand.y };
     openFrom = now + AGAIN_MS;
     return;
   }
@@ -331,6 +352,21 @@ export function step(now: number, dt: number): void {
   for (const hand of hands) hand.follow(dt);
   const closed = hands.filter((hand) => hand.closed);
 
+  // The scene is out of reach behind the start screen and the help.
+  const { start, help } = useShell.getState();
+  if (start || help) {
+    if (mode.name !== 'blocked') {
+      const turning = mode.name === 'turn';
+      letGo();
+      // Letting go keeps the momentum. A grab stops it.
+      if (turning) for (const type of ['grab', 'release'] as const) commandBus.emit({ type });
+      mode = { name: 'blocked' };
+    }
+    report();
+    return;
+  }
+  if (mode.name === 'blocked') mode = { name: 'spent' };
+
   if (mode.name === 'spent' && closed.length === 0) mode = { name: 'idle' };
   if (closed.length === 2 && mode.name !== 'two' && mode.name !== 'spent') {
     charge(null, 0);
@@ -369,7 +405,7 @@ export function step(now: number, dt: number): void {
         commandBus.emit({ type: 'release' });
         mode = { name: 'idle' };
         // A hand that left the picture has not let go of anything.
-        if (target && hands.includes(hand)) letGoOn(target, at, now);
+        if (target && hands.includes(hand)) letGoOn(target, hand, at, now);
         else charge(null, 0);
       } else if (Math.hypot(hand.x - mode.x, hand.y - mode.y) > DRAG_START_PX) {
         mode = { name: 'turn', hand, x: hand.x, y: hand.y };
@@ -421,18 +457,25 @@ function report(): void {
   else if (mode.name === 'press') {
     view.label = node ? `Let go to ${effectOn(node)}` : 'Holding';
   } else if (hands.length === 0) view.label = 'No hands';
+  else if (mode.name === 'blocked') view.label = 'Close the window over the scene first';
   else if (!node) view.label = 'Ready';
   else view.label = `Close your hand to ${effectOn(node)}`;
 }
 
-/** Let go of everything, for when tracking stops or calibration takes over. */
-export function reset(): void {
+/** End what the hands are doing without its effect. */
+function letGo(): void {
   if (mode.name === 'two') endTwoHands(mode, false);
   else if (mode.name === 'press' || mode.name === 'turn') commandBus.emit({ type: 'release' });
   charge(null, 0);
   if (cameraRig.held) commandBus.emit({ type: 'release' });
   setHovered(null);
+}
+
+/** Let go of everything, for when tracking stops or calibration takes over. */
+export function reset(): void {
+  letGo();
   mode = { name: 'idle' };
+  stayed = null;
   lead = null;
   hands = [];
   view.hands = hands;

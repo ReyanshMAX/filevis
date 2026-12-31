@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { reducedMotion } from '../animation/reduced-motion';
 import { useActivity } from '../state/activity';
 import { useAtlasStore } from '../state/store';
-import { cameraRig } from './camera-rig';
+import { cameraRig, eyeDistance } from './camera-rig';
 import { EDITED, nodeFor, updateGlow } from './edit-glow';
-import { nodeSize } from './node-visuals';
+import { ROOT_SCALE, nodeSize } from './node-visuals';
 import { positionsMap } from './positions-map';
 
 /** Edits waiting for a visit. Beyond this the oldest are skipped: their glow still shows. */
@@ -52,7 +52,7 @@ interface Flight {
 /** How far out to circle a node. */
 function orbitRadius(nodeId: string | null): number {
   const { currentRoot, currentNodes } = useAtlasStore.getState();
-  if (currentRoot && nodeId === currentRoot.id) return 0.38 + 1.35 * nodeSize(currentRoot);
+  if (currentRoot && nodeId === currentRoot.id) return 0.38 + ROOT_SCALE * nodeSize(currentRoot);
   const node = currentNodes.find((n) => n.id === nodeId);
   return 0.38 + 0.8 * (node ? nodeSize(node) : 0.5);
 }
@@ -179,7 +179,7 @@ export function EditMarker() {
 
     // Grow with distance, or the far side of the sphere hides it.
     const depth = marker.position.dot(_scale.set(0, 0, 1).applyQuaternion(_inverse));
-    const size = 0.17 * THREE.MathUtils.clamp((cameraRig.distance - depth) / 7.5, 1, 1.9);
+    const size = 0.17 * THREE.MathUtils.clamp((eyeDistance() - depth) / 7.5, 1, 1.9);
     body.current.position.copy(marker.position);
     body.current.quaternion.copy(_inverse);
     body.current.scale.setScalar(size);
