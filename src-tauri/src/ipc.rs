@@ -4,14 +4,25 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
-use tauri::{async_runtime::spawn_blocking, State};
-use tokio::sync::RwLock;
+use tauri::{async_runtime::spawn_blocking, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::{oneshot, RwLock};
 
-use crate::adapters::{filesystem::FilesystemAdapter, git::GitAdapter, Adapter};
+use crate::adapters::{filesystem, filesystem::FilesystemAdapter, git::GitAdapter, Adapter};
+use crate::diff::Baselines;
 use crate::types::{AdapterResult, Node, NodePreview};
 
+/// What is open in the scene.
+pub(crate) struct Source {
+    pub adapter: Box<dyn Adapter>,
+    /// Kept when the same folder is opened again, as its watch then goes on.
+    pub baselines: Arc<Baselines>,
+    /// None until the frontend has opened something.
+    root_id: Option<String>,
+}
+
 pub struct AdapterRegistry {
-    adapter: RwLock<Arc<dyn Adapter>>,
+    source: RwLock<Arc<Source>>,
     /// Number of the latest `set` call. Older ones that finish late are dropped.
     latest_set: AtomicU64,
 }
@@ -19,7 +30,11 @@ pub struct AdapterRegistry {
 impl AdapterRegistry {
     pub fn new(adapter: impl Adapter + 'static) -> Self {
         Self {
-            adapter: RwLock::new(Arc::new(adapter)),
+            source: RwLock::new(Arc::new(Source {
+                adapter: Box::new(adapter),
+                baselines: Arc::default(),
+                root_id: None,
+            })),
             latest_set: AtomicU64::new(0),
         }
     }
@@ -29,20 +44,42 @@ impl AdapterRegistry {
         &self,
         task: impl FnOnce(&dyn Adapter) -> Result<T> + Send + 'static,
     ) -> Result<T, String> {
+        self.run_on_source(move |source| task(source.adapter.as_ref()))
+            .await
+    }
+
+    pub(crate) async fn run_on_source<T: Send + 'static>(
+        &self,
+        task: impl FnOnce(&Source) -> Result<T> + Send + 'static,
+    ) -> Result<T, String> {
         // Cloned so that slow file IO does not hold the lock.
-        let adapter = self.adapter.read().await.clone();
-        run_blocking(move || task(adapter.as_ref())).await
+        let source = self.source.read().await.clone();
+        run_blocking(move || task(&source)).await
     }
 
     /// Replaces the active adapter, or keeps it if the new one cannot be opened.
     async fn set(&self, name: String, config: Value) -> Result<(), String> {
         let ticket = self.latest_set.fetch_add(1, Ordering::SeqCst) + 1;
-        let adapter = run_blocking(move || open_adapter(&name, &config)).await?;
-        let mut active = self.adapter.write().await;
+        let (adapter, root_id) = run_blocking(move || {
+            let adapter = open_adapter(&name, &config)?;
+            let root_id = adapter.root()?.id;
+            Ok((adapter, Some(root_id)))
+        })
+        .await?;
+        let mut active = self.source.write().await;
         if self.latest_set.load(Ordering::SeqCst) != ticket {
             return Err("Another folder was opened instead.".to_string());
         }
-        *active = adapter;
+        let baselines = if active.root_id == root_id {
+            active.baselines.clone()
+        } else {
+            Arc::default()
+        };
+        *active = Arc::new(Source {
+            adapter,
+            baselines,
+            root_id,
+        });
         Ok(())
     }
 }
@@ -65,22 +102,20 @@ pub fn default_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn open_adapter(name: &str, config: &Value) -> Result<Arc<dyn Adapter>> {
+fn open_adapter(name: &str, config: &Value) -> Result<Box<dyn Adapter>> {
     let path = match &config["path"] {
         Value::Null => None,
         Value::String(path) if path.trim().is_empty() => None,
         Value::String(path) => Some(PathBuf::from(path)),
         _ => bail!("The path must be text."),
     };
-    let adapter: Arc<dyn Adapter> = match name {
-        "filesystem" => Arc::new(FilesystemAdapter::new(path.unwrap_or_else(default_root))),
-        "git" => Arc::new(GitAdapter::new(
+    Ok(match name {
+        "filesystem" => Box::new(FilesystemAdapter::new(path.unwrap_or_else(default_root))),
+        "git" => Box::new(GitAdapter::new(
             path.ok_or_else(|| anyhow!("Choose a git repository folder."))?,
         )),
         other => bail!("Unknown adapter: {other}"),
-    };
-    adapter.root()?;
-    Ok(adapter)
+    })
 }
 
 #[tauri::command]
@@ -166,6 +201,35 @@ pub async fn set_adapter(
     registry.set(name, config).await
 }
 
+/// Lets the user choose a folder. None if they cancel.
+///
+/// Called from Rust, so the window needs no permission to open dialogs itself.
+#[tauri::command]
+pub async fn pick_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    let (answer, picked) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Choose a project folder")
+        .pick_folder(move |folder| {
+            // Fails only when the app is closing.
+            let _ = answer.send(folder);
+        });
+    let folder = picked
+        .await
+        .map_err(|_| "The folder picker could not be opened.".to_string())?;
+    run_blocking(move || {
+        let Some(folder) = folder else {
+            return Ok(None);
+        };
+        let folder = folder.into_path()?;
+        let folder = filesystem::real_path(&folder).unwrap_or(folder);
+        Ok(Some(folder.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +303,20 @@ mod tests {
         let before = root_id(&registry);
         set(&registry, "filesystem", json!({"path": second.path()})).unwrap();
         assert_ne!(root_id(&registry), before);
+    }
+
+    #[test]
+    fn a_baseline_lasts_until_another_folder_is_opened() {
+        let (first, second) = (tempdir().unwrap(), tempdir().unwrap());
+        let registry = AdapterRegistry::new(FilesystemAdapter::new(first.path().to_path_buf()));
+        let open = |folder: &Path| {
+            set(&registry, "filesystem", json!({"path": folder})).unwrap();
+            block_on(registry.run_on_source(|source| Ok(source.baselines.current()))).unwrap()
+        };
+        let baseline = open(first.path());
+        assert!(Arc::ptr_eq(&baseline, &open(first.path())));
+        assert!(!Arc::ptr_eq(&baseline, &open(second.path())));
+        assert!(!Arc::ptr_eq(&baseline, &open(first.path())));
     }
 
     #[test]

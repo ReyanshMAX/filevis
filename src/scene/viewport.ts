@@ -11,7 +11,7 @@ export type Side = 'left' | 'right';
 export const FOV = 62;
 export const DEFAULT_DISTANCE = 11.5;
 /** The scene moves back this much at most. The rest of a narrow area is for the user to turn. */
-const MAX_BACK = 1.3;
+const MAX_BACK = 1.65;
 /** Room for the names beside the outermost nodes, in pixels. */
 const NAME_ROOM = 44;
 /** How fast the scene follows a panel, per second. */

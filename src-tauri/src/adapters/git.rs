@@ -128,6 +128,10 @@ impl Adapter for GitAdapter {
     fn local_path(&self, _id: &str) -> Result<PathBuf> {
         bail!("A commit is not a file on disk.")
     }
+
+    fn local_file(&self, id: &str) -> Result<PathBuf> {
+        self.local_path(id)
+    }
 }
 
 #[cfg(test)]

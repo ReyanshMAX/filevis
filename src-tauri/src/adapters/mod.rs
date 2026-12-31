@@ -18,4 +18,7 @@ pub trait Adapter: Send + Sync {
     fn preview(&self, id: &str) -> Result<NodePreview>;
     /// Where the node is on disk, for opening it in another program.
     fn local_path(&self, id: &str) -> Result<PathBuf>;
+    /// Where to read a file that may be gone by now. Links in its folders are resolved, and
+    /// it fails if they lead outside the opened folder. If the file is a link, it is kept.
+    fn local_file(&self, id: &str) -> Result<PathBuf>;
 }

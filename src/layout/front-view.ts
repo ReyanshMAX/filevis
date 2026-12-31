@@ -32,9 +32,9 @@ export interface Plan {
  */
 const HEIGHT = 700;
 const FOCAL = HEIGHT / 2 / Math.tan((FOV * Math.PI) / 360);
-const BACK = [1, 1.2];
+const BACK = [1, 1.25];
 /** The footer covers this much at the bottom. */
-const FOOTER = 72;
+const FOOTER = 80;
 /** Extra room around things in pixels, since nodes settle near their place, not on it. */
 const SPARE = 5;
 /** Slightly from above, like looking at a table. */

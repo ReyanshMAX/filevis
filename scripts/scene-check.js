@@ -2,7 +2,8 @@
  * The scene keeps its shape: upright, the same front view, everything on the first level seen
  * and named, and clicks that hit what is drawn while panels take their room. Takes about two minutes.
  * Run with a Playwright page against `npm run dev`: `await (<this function>)(page)`. Returns a
- * report. The panels are pretend ones, so this checks the scene and not the panels.
+ * report. The outline is the real one. The file panel is a pretend one, so that it is there with
+ * no file open.
  */
 // prettier-ignore
 async (page) => {
@@ -63,10 +64,11 @@ async (page) => {
   const unnamed = () => page.evaluate(() => { const names = __names().map((n) => n.text); return __spots().filter((s) => !names.includes(s.label)).map((s) => s.label); });
   /** Names touching something they should not be drawn under. */
   const covered = () => page.evaluate(() => {
-    const boxes = [...document.querySelectorAll('footer > *, .detail, .outline, .activity, .tools > *, .path > *')].map((e) => e.getBoundingClientRect());
-    return __names().filter((n) => boxes.some((b) => (n.left + n.right) / 2 > b.left && (n.left + n.right) / 2 < b.right && n.bottom > b.top && n.top < b.bottom)).map((n) => n.text);
+    const boxes = [...document.querySelectorAll('footer p, footer button, .detail, .outline, .activity, .tools > *, .path > *')].map((e) => e.getBoundingClientRect());
+    return __names().filter((n) => boxes.some((b) => n.right > b.left + 1 && n.left < b.right - 1 && n.bottom > b.top && n.top < b.bottom)).map((n) => n.text);
   });
 
+  await page.evaluate(() => localStorage.setItem('atlas:outline', 'shown'));
   const fronts = [];
   for (const [width, height] of SIZES) {
     const at = `${width}x${height}`;
@@ -75,6 +77,7 @@ async (page) => {
     got = await unseen(); check(`${at}: and none is hidden`, got.length === 0, got);
     got = await covered(); check(`${at}: no name under the footer or the panels`, got.length === 0, got);
     fronts.push(await view());
+    await page.keyboard.press('l'); await wait(200); await still(); got = await unnamed(); check(`${at}: all named without the outline too`, got.length === 0, got); await page.keyboard.press('l');
   }
   check('the front view does not depend on the window', apart(...fronts) < 1e-9, fronts);
 
@@ -105,6 +108,11 @@ async (page) => {
   await drag(260, 40); await still(); const mine = await view(); const places = () => page.evaluate(() => JSON.stringify([...window.__atlas.positionsMap].map(([id, p]) => [id, p.toArray()]).sort())); const spread = await places();
   await page.keyboard.press('/'); await page.keyboard.type('main.cpp'); await page.keyboard.press('Enter'); await wait(300); await idle(900); await page.locator('.path ol button').first().click(); await idle(700); await still();
   check('coming back from a search finds the folder as it was left', apart(await view(), mine) < 1e-6 && (await places()) === spread, [mine, await view()]);
+  // The same by the buttons and the outline.
+  const button = (name) => page.getByRole('button', { name, exact: true }).click(); const row = (name) => page.locator('.tree [role=treeitem]', { has: page.getByText(name, { exact: true }) }).click();
+  await drag(200, 120); await row('docs'); await idle(600); await row('tools'); await wait(300); await idle(600); await still(); const beside = await view();
+  await drag(-200, 60); await button('Reset view'); await wait(600); await still(); check('Reset view in a folder reached from the one beside it', apart(await view(), beside) < 1e-9 && (await page.evaluate(() => window.__atlas.store.getState().currentRoot.label)) === 'tools', await view());
+  await button('Up to atlas-sample'); await idle(600); await button('Reset view'); await wait(600); await still(); check('Up and Reset view lead to the front of the first level', apart(await view(), front) < 1e-9, await view());
   const facing = await page.evaluate(async () => { const { rig, store, positionsMap } = window.__atlas; let least = 5; for (const n of store.getState().currentNodes) { rig.flyToNode(n.id, 60); await new Promise((r) => setTimeout(r, 200)); least = Math.min(least, positionsMap.get(n.id).clone().applyQuaternion(rig.cameraRig.orientation).z); } return least; });
   check('any item can be brought to the front', facing > 4.7, facing);
   const lean = await page.evaluate(() => window.__lean); check('never leaned over or tipped, on any frame', lean.side < 1e-9 && lean.up > 0.17, lean);
@@ -123,19 +131,18 @@ async (page) => {
   // With both sides taken.
   const panels = () => page.evaluate(() => {
     const { viewport } = window.__atlas;
-    for (const [side, px] of [['left', 300], ['right', 376]]) {
-      viewport.reserve(`check-${side}`, side, px);
-      const el = document.createElement('div'); el.className = side === 'left' ? 'outline' : 'detail'; el.style = `position:absolute;top:9rem;bottom:5rem;${side}:0;width:${px}px;max-height:none;pointer-events:none`; document.getElementById('root').append(el);
-    }
+    viewport.reserve('check', 'right', 376);
+    const el = document.createElement('div'); el.className = 'detail'; el.style = 'pointer-events:none;height:100vh'; document.getElementById('root').append(el);
+    return viewport.reserved('left');
   });
   for (const [width, height] of SIZES) {
-    const at = `${width}x${height}, both sides taken`; const middle = 300 + (width - 676) / 2;
-    await page.setViewportSize({ width, height }); await load(); await panels(); await still(); await shot(`panels-${width}`);
+    const at = `${width}x${height}, both sides taken`;
+    await page.setViewportSize({ width, height }); await load(); const edge = await panels(); const middle = (edge + width - 376) / 2; await still(); await shot(`panels-${width}`);
     const [centre] = await page.evaluate(() => __spots()); check(`${at}: the scene is in the middle of the free part`, Math.abs(centre.x - middle) < 0.5, [centre.x, middle]);
     const rows = await page.evaluate(() => __spots().map((s) => s.label)); const wrong = []; let clicked = 0;
     for (const label of rows.slice(1).concat(rows[0])) {
       const spots = await page.evaluate(() => __spots()); const s = spots.find((s) => s.label === label);
-      const free = s.x - s.radius > 300 && s.x + s.radius < width - 376; const seen = !spots.some((b) => b.depth > s.depth && Math.hypot(b.x - s.x, b.y - s.y) < b.radius);
+      const free = s.x - s.radius > edge && s.x + s.radius < width - 376; const seen = !spots.some((b) => b.depth > s.depth && Math.hypot(b.x - s.x, b.y - s.y) < b.radius);
       if (!free || !seen) continue;
       await page.evaluate(() => (window.__selects = [])); const by = await page.evaluate(([x, y]) => window.__atlas.pickNode(x, y, 0)?.id, [s.x, s.y]);
       await page.mouse.move(s.x, s.y); await wait(60); await page.mouse.click(s.x, s.y); await wait(60);
@@ -144,14 +151,15 @@ async (page) => {
       if (isOpen) { await idle(); await page.keyboard.press('Backspace'); await idle(); } else { await page.keyboard.press('Escape'); }
       await page.keyboard.press('r'); await still();
     }
-    check(`${at}: a mouse click and a hand on an item's pixel both take that item (${clicked} clicked)`, wrong.length === 0 && clicked >= (width > 1200 ? 12 : 7), [clicked, wrong]);
+    check(`${at}: a mouse click and a hand on an item's pixel both take that item (${clicked} clicked)`, wrong.length === 0 && clicked >= rows.length - 2, [clicked, wrong]);
+    const taken = await page.evaluate((edge) => __spots().filter((s) => s.x < edge || s.x > innerWidth - 376).map((s) => s.label), edge); check(`${at}: nothing on the first level is under them`, taken.length === 0, taken);
 
     // Every file from every side: once selected it is in the free part, with its name.
     const lost = [];
     for (const label of ['CHANGELOG.md', 'Makefile', 'README.md', 'ROADMAP.md', 'helios.yaml']) for (const yaw of [0, 1.5, 3, -1.5]) {
       await page.evaluate(([label, yaw]) => { const { rig, store } = window.__atlas; store.getState().setSelected(null); rig.turnTo({ yaw, pitch: 0.1 }, 1); return new Promise((r) => setTimeout(r, 80)).then(() => store.getState().setSelected(store.getState().currentNodes.find((n) => n.label === label).id)); }, [label, yaw]);
       await wait(600); const s = await page.evaluate((label) => ({ ...__spots().find((s) => s.label === label), named: __names().some((n) => n.text === label) }), label);
-      if (s.x - s.radius < 300 || s.x + s.radius > width - 376 || !s.named) lost.push([label, yaw, s]);
+      if (s.x - s.radius < edge || s.x + s.radius > width - 376 || !s.named) lost.push([label, yaw, s]);
     }
     check(`${at}: a selected item is never left under a panel`, lost.length === 0, lost); await shot(`selected-${width}`);
     const under = await covered(); check(`${at}: no name under them`, under.length === 0, under);
@@ -163,8 +171,8 @@ async (page) => {
   const s = await page.evaluate(() => __spots().find((s) => s.label === 'telemetry')); await page.mouse.move(s.x, s.y); await wait(200);
   check('a pixel still means the same item after a resize', (await page.evaluate(() => window.__atlas.store.getState().hoveredId)) === s.id, s);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const jump = await page.evaluate(async () => { const { viewport } = window.__atlas; viewport.reserve('check-right', 'right', 0); const frame = () => new Promise((r) => requestAnimationFrame(r)); await frame(); await frame(); return viewport.sceneShift.x; });
-  check('with reduced motion the scene is there at once', jump === 150, jump); await page.emulateMedia({ reducedMotion: null });
+  const jump = await page.evaluate(async () => { const { viewport } = window.__atlas; viewport.reserve('check', 'right', 0); const frame = () => new Promise((r) => requestAnimationFrame(r)); await frame(); await frame(); return [viewport.sceneShift.x, viewport.reserved('left') / 2]; });
+  check('with reduced motion the scene is there at once', jump[0] === jump[1], jump); await page.emulateMedia({ reducedMotion: null });
 
   // Arrow keys belong to a panel that has the focus.
   const keys = await page.evaluate(async () => {

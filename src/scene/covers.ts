@@ -60,7 +60,8 @@ export function watchCovers(): () => void {
     if (records.some((r) => r.target === app)) observe();
   });
   const app = document.querySelector('.stage')?.parentElement;
-  // The scene itself is left out: its names move every frame.
+  // The scene itself is left out: its names move every frame. A new class can only matter
+  // through a new size, which `sizes` sees.
   const observe = () => {
     changes.disconnect();
     if (!app) return;
@@ -71,7 +72,7 @@ export function watchCovers(): () => void {
         subtree: true,
         childList: true,
         characterData: true,
-        attributeFilter: ['class', 'open', 'hidden'],
+        attributeFilter: ['open', 'hidden'],
       });
     }
   };

@@ -121,8 +121,17 @@ export function Labels() {
         z,
         // A label already on screen gets a small bonus, so neighbours do not flicker.
         rank:
-          (pinned ? 100 : visited ? 60 : node === currentRoot ? 50 : edited ? z + 20 : z) +
-          (shown.current.has(node.id) ? 0.5 : 0),
+          (node.id === selectedId
+            ? 110
+            : pinned
+              ? 100
+              : visited
+                ? 60
+                : node === currentRoot
+                  ? 50
+                  : edited
+                    ? z + 20
+                    : z) + (shown.current.has(node.id) ? 0.5 : 0),
       });
     };
     if (currentRoot) consider(currentRoot, CENTRE_NAME_BELOW);
@@ -138,10 +147,14 @@ export function Labels() {
         (p) => Math.abs(p.x - c.x) < (p.w + w) / 2 && Math.abs(p.y - c.y) < NAME_HEIGHT
       );
       if (clash) continue;
-      const inTheWay = pins.some(
-        ({ id, spot }) =>
-          id !== c.node.id && (c.z < spot.depth || c.node === currentRoot) && crosses(c, w, spot)
-      );
+      const always =
+        c.node.id === selectedId || (c.node.id === hoveredId && c.node !== currentRoot);
+      const inTheWay =
+        !always &&
+        pins.some(
+          ({ id, spot }) =>
+            id !== c.node.id && (c.z < spot.depth || c.node === currentRoot) && crosses(c, w, spot)
+        );
       if (inTheWay || isCovered(c.x - w / 2, c.y, c.x + w / 2, c.y + NAME_HEIGHT)) continue;
       const el = pool.current[placed.length];
       const text = clipName(c.node.label);

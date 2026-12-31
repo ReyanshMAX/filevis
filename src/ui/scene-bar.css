@@ -1,0 +1,33 @@
+.scene-bar {
+  min-width: 0;
+}
+
+.scene-bar button {
+  flex: none;
+}
+
+.scene-bar .back {
+  flex: 0 1 auto;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-bar .back[aria-disabled='true'] {
+  cursor: default;
+  border-color: var(--edge);
+  opacity: 0.5;
+}
+
+.scene-bar .glyph {
+  width: 2.2rem;
+  padding-inline: 0;
+  text-align: center;
+}
+
+@media (width < 75rem) {
+  .scene-bar .back {
+    max-width: 10rem;
+  }
+}
