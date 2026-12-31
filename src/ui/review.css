@@ -166,14 +166,24 @@
   overflow-y: auto;
 }
 
-.activity .total,
-.activity .cut,
-.activity .review {
-  padding: 0 1rem 0.5rem;
+.activity header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1rem 0.25rem;
 }
 
-.activity h2:has(+ .total) {
-  padding-bottom: 0;
+.activity header h2 {
+  padding: 0;
+}
+
+.activity header button {
+  padding: 0.2rem 0.6rem;
+}
+
+.activity .total,
+.activity .cut {
+  padding: 0 1rem 0.5rem;
 }
 
 .activity .cut {

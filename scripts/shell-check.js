@@ -94,6 +94,7 @@ async (page) => {
 
   await mark('src/light/dim.ts'); await wait(300); const edited = await page.locator('.tree .folder', { has: page.locator('.edited') }).locator('.name').allInnerTexts(); check('folders holding edited files are marked', edited.join() === 'lamp,src', edited);
   await button('Follow off').click(); await wait(200); await row('assets').click(); check('a click in the outline stops Follow', !(await st()).following && (await at(`${LAMP}/assets`)), await st());
+  await page.locator('.tree').evaluate((e) => { e.scrollTop = e.scrollHeight; }); await wait(100); // Below the 24 files of assets, so not drawn yet.
   await row('src').click(); await at(`${LAMP}/src`); await row('light').click(); await at(`${LAMP}/src/light`); check('and so are the files', (await page.getByRole('treeitem', { name: /^dim.ts ?, edited$/ }).count()) === 1, (await st()).rows);
 
   // Keyboard

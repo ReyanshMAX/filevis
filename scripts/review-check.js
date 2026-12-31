@@ -243,7 +243,7 @@ async (page) => {
   const elsewhere = await page.context().browser().newContext(); const demo = await elsewhere.newPage(); listen(demo);
   await demo.goto(page.url()); await demo.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await demo.waitForTimeout(1500); await demo.getByRole('button', { name: 'Replay sample edits' }).click(); await demo.locator('.activity li button').first().click(); await demo.locator('.preview pre').waitFor();
-  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity .review, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
+  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity header, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
   await elsewhere.close();
 
   check('no console errors', errors.length === 0, errors);

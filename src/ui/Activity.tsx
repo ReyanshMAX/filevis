@@ -100,7 +100,17 @@ function Recap({ edits, now }: { edits: RecentEdit[]; now: number }) {
 
   return (
     <>
-      <h2>Recent edits</h2>
+      <header>
+        <h2>Recent edits</h2>
+        {changed.length > 0 && (
+          <button
+            title="Go through every changed file, starting with the first"
+            onClick={startReview}
+          >
+            Review changes
+          </button>
+        )}
+      </header>
       <p className="total">
         {changed.length === 0
           ? 'No files changed'
@@ -111,16 +121,6 @@ function Recap({ edits, now }: { edits: RecentEdit[]; now: number }) {
         <p className="cut">
           Only the last {edits.length} of {seen.toLocaleString('en')} edited files are listed and
           counted.
-        </p>
-      )}
-      {changed.length > 0 && (
-        <p className="review">
-          <button
-            title="Go through every changed file, starting with the first"
-            onClick={startReview}
-          >
-            Review changes
-          </button>
         </p>
       )}
       <ul>
