@@ -13,17 +13,20 @@ async (page) => {
   page.on('console', (m) => m.type() === 'error' && !/^(INFO|I\d|W\d)/.test(m.text()) && errors.push(m.text().slice(0, 200)));
   const wait = (ms) => page.waitForTimeout(ms);
 
-  await page.evaluate(() => localStorage.removeItem('atlas:hand-calibration'));
-  await page.reload();
+  // The first request for the worker makes Vite bundle its library and reload the page. Let that pass.
+  await page.evaluate(() => { localStorage.removeItem('atlas:hand-calibration'); return fetch('/src/input/hands/worker.ts?worker_file&type=module'); });
+  await wait(4000); await page.reload();
   const prepare = async (page) => {
   await page.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await page.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 480;
     const g = canvas.getContext('2d'); let n = 0;
-    setInterval(() => { g.fillStyle = `rgb(${n++ % 9},9,9)`; g.fillRect(0, 0, 640, 480); }, 33);
+    setInterval(() => { if (window.__cameraStill) return; g.fillStyle = `rgb(${n++ % 9},9,9)`; g.fillRect(0, 0, 640, 480); }, 33);
+    /** Without a GPU the model takes most of the machine to look at an empty picture, and the page can't keep up with the simulated hands. A still camera sends nothing to look at. */
+    window.__restCamera = async () => { await new Promise((r) => setTimeout(r, 2500)); window.__cameraStill = hands.useHands.getState().rate < 15; await new Promise((r) => setTimeout(r, 1000)); return window.__cameraStill; };
     navigator.mediaDevices.getUserMedia = async () => (window.__stream = canvas.captureStream(30));
 
-    const { hands, store, positionsMap, rig } = window.__atlas;
+    const { hands, store, spotOf, rig } = window.__atlas;
     const noise = (a) => a * (Math.random() + Math.random() + Math.random() - 1.5);
     /** A hand in metres, palm to the camera. `curl` closes the four fingers, `pinch` brings the thumb to the index finger. */
     const shape = (curl, pinch, point) => {
@@ -54,9 +57,7 @@ async (page) => {
     };
     window.__px = (label) => {
       const s = store.getState(); const n = [s.currentRoot, ...s.currentNodes].find((n) => n.label === label);
-      const v = positionsMap.get(n.id).clone().applyQuaternion(rig.cameraRig.orientation);
-      const k = innerHeight / 2 / Math.tan((31 * Math.PI) / 180) / (rig.cameraRig.distance - v.z);
-      return { x: innerWidth / 2 + v.x * k, y: innerHeight / 2 - v.y * k };
+      const { x, y } = spotOf(n); return { x, y };
     };
     window.__front = async (label) => { rig.flyToNode(store.getState().currentNodes.find((n) => n.label === label).id, 200); await new Promise((r) => setTimeout(r, 400)); };
   });
@@ -67,7 +68,7 @@ async (page) => {
   await page.getByRole('button', { name: 'Hands off' }).click();
   const t0 = Date.now(); await page.waitForFunction(() => window.__atlas.hands.useHands.getState().status !== 'starting', null, { timeout: 25000 });
   let s = await st(); check('starts, and asks to calibrate the first time', s.status.status === 'on' && s.status.calibrating === 'open', s.status); out.push(`started in ${Date.now() - t0} ms`);
-  const centre = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
+  if (await page.evaluate(() => __restCamera())) out.push('the model is slow here (no GPU), so the camera stands still after the start');
   await page.evaluate(() => __play(1900, () => [{ x: 700, y: 430 }])); s = await st(); check('open hand is accepted', s.status.calibrating === 'fist', s.status);
   await page.screenshot({ path: '.playwright-mcp/hands-calibrate.png' });
   await page.evaluate(() => __play(1900, () => [{ x: 700, y: 430, curl: 1 }])); s = await st(); check('fist is accepted and calibration ends', s.status.calibrating === null, s.status);
@@ -129,11 +130,28 @@ async (page) => {
   const at = await page.evaluate(async () => { await __front('firmware'); return __px('firmware'); }); const before = (await st()).dist;
   const shot = pair(240, 900, at.x, at.y); await wait(1020); await page.screenshot({ path: '.playwright-mcp/hands-spread.png' }); await shot; await wait(1600);
   s = await st(); check('spreading both fists opens the folder between them', s.root === 'firmware', s); check('the zoom goes back afterwards', Math.abs(s.dist - before) < 0.01, [before, s.dist]);
-  const up = (dx) => page.evaluate(async ({ x, y }) => { await __play(350, () => [{ x, y }]); await __play(300, () => [{ x, y, curl: 1 }]); await __play(250, () => [{ x, y }]); }, { x: centre.x + dx, y: centre.y });
-  await up(0); await wait(1600); s = await st(); check('closing on the centre goes up', s.root === 'atlas-sample', s);
+  const up = () => page.evaluate(async () => { const { x, y } = __px(__atlas.store.getState().currentRoot.label); await __play(350, () => [{ x, y }]); await __play(300, () => [{ x, y, curl: 1 }]); await __play(250, () => [{ x, y }]); });
+  await up(); await wait(1600); s = await st(); check('closing on the centre goes up', s.root === 'atlas-sample', s);
 
   const held = page.evaluate(async () => { await __front('helios.yaml'); const p = __px('helios.yaml'); await __play(400, () => [p]); await __play(900, () => [{ ...p, curl: 1 }]); await __play(400, (t) => [{ x: p.x + 200 * t, y: p.y, curl: 1 }]); await __play(200, () => [{ x: p.x + 200, y: p.y }]); });
   await wait(1500); await page.screenshot({ path: '.playwright-mcp/hands-hold.png' }); await held; s = await st(); check('moving away from a held node cancels', !s.detail && s.root === 'atlas-sample', s);
+
+  // A window over the scene. It opens in the middle of a gesture.
+  const help = () => page.evaluate(async () => (await import('/src/state/shell.ts')).showHelp(!document.querySelector('.help[open]')));
+  const settle = () => page.evaluate(() => __play(300, () => [{ x: 700, y: 330 }])); const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+  const pose = () => page.evaluate(() => [...__atlas.rig.cameraRig.orientation.toArray(), __atlas.rig.cameraRig.targetDistance]);
+  await stop(); const spot = await page.evaluate(async () => { await __front('tools'); return __px('tools'); });
+  const fist = (p, ms) => page.evaluate(({ p, ms }) => __play(ms, () => [{ ...p, curl: 1 }]), { p, ms }); const flat = (p, ms) => page.evaluate(({ p, ms }) => __play(ms, () => [p]), { p, ms });
+  await flat(spot, 400); await fist(spot, 250); s = await st(); const pressed = s.label; await help(); await fist(spot, 150); s = await st(); check('a window that opens over a held item lets go of it', pressed === 'Let go to open tools' && !s.held && s.hovered === null && /^Close the window/.test(s.label), [pressed, s]);
+  await flat(spot, 250); await fist(spot, 250); await flat(spot, 250); await wait(400); s = await st(); check('and hands select nothing behind it', s.root === 'atlas-sample' && s.phase === 'idle' && s.hovered === null, s); await page.screenshot({ path: '.playwright-mcp/hands-help.png' });
+  let p0 = await pose(); await page.evaluate(async () => { await __play(200, () => [{ x: 500, y: 330, curl: 1 }]); await __play(400, (t) => [{ x: 500 + 300 * t, y: 330, curl: 1 }]); await __play(200, () => [{ x: 800, y: 330 }]); await __play(200, () => [{ x: 420, y: 330 }, { x: 980, y: 330 }]); await __play(200, () => [{ x: 420, y: 330, curl: 1 }, { x: 980, y: 330, curl: 1 }]); await __play(500, (t) => [{ x: 420 + 200 * t, y: 330, curl: 1 }, { x: 980 - 200 * t, y: 330, curl: 1 }]); });
+  s = await st(); check('nor turn, zoom or go up', same(p0, await pose()) && s.root === 'atlas-sample' && s.phase === 'idle', [p0, await pose(), s]);
+  await wait(900); await flat(spot, 200); await fist(spot, 250); await help(); await fist(spot, 250); await flat(spot, 60); s = await st(); check('a fist from before it closed does nothing after', s.root === 'atlas-sample' && s.phase === 'idle', s);
+  await settle(); const turning = page.evaluate(() => __play(900, (t) => [{ x: 500 + 500 * t, y: 330, curl: t < 0.2 ? 0 : 1 }])); await wait(600); const during = await st(); await help(); await wait(100); p0 = await pose(); await turning; s = await st();
+  check('a turn stops at once when a window opens', during.label === 'Turning' && !s.held && s.speed === 0 && same(p0, await pose()), [during.label, s.speed, p0, await pose()]); await settle(); await help();
+  await settle(); await page.evaluate(() => __play(250, () => [{ x: 300, y: 330 }, { x: 1100, y: 330 }])); const zoom0 = (await st()).dist; await page.evaluate(() => __play(250, () => [{ x: 300, y: 330, curl: 1 }, { x: 1100, y: 330, curl: 1 }])); await page.evaluate(() => __play(250, (t) => [{ x: 300 + 160 * t, y: 330, curl: 1 }, { x: 1100 - 160 * t, y: 330, curl: 1 }])); const zoomed = (await st()).dist; await help(); await wait(100); s = await st();
+  check('two hands on the way to going up give the zoom back', Math.abs(zoomed - zoom0) > 0.05 && Math.abs(s.dist - zoom0) < 0.01 && s.root === 'atlas-sample', [zoom0, zoomed, s]); await wait(800); await help();
+  await tap('tools'); await wait(1500); s = await st(); check('hands work again once it is closed', s.root === 'tools', s); await up(); await wait(1600); s = await st(); check('and the centre still goes up', s.root === 'atlas-sample', s);
 
   const fps = await page.evaluate(async () => { let n = 0; let on = true; const t = performance.now(); (function f() { n++; if (on) requestAnimationFrame(f); })(); await __play(300, () => [{ x: 700, y: 430 }]); await __play(3000, (k) => [{ x: 700 + 200 * Math.sin(k * 12), y: 430, curl: 1 }]); on = false; return +((n * 1000) / (performance.now() - t)).toFixed(1); });
   out.push(`fps while turning by hand: ${fps}, detections per second: ${(await st()).status.rate}`); check('the scene stays above 50 fps', fps > 50, fps);
@@ -144,12 +162,14 @@ async (page) => {
   const desk = await page.context().newPage(); desk.on('pageerror', (e) => errors.push(e.message)); desk.on('console', (m) => m.type() === 'error' && !/^(INFO|I\d|W\d)/.test(m.text()) && errors.push(m.text().slice(0, 200)));
   await desk.setViewportSize(page.viewportSize()); await desk.addInitScript(() => {
     window.isTauri = true; window.__opened = []; let n = 1;
+    // Without a folder from an earlier run, the app would ask for one.
+    localStorage.setItem('atlas:last-source', JSON.stringify({ type: 'filesystem', path: 'C:\\p' }));
     const node = (id, node_type, metadata) => ({ id, parent_id: id === 'C:\\p' ? null : 'C:\\p', node_type, label: id.split('\\').pop(), metadata });
     const nodes = ['a.ts', 'b.ts', 'c.md', 'd.md', 'e.json', 'f.css', 'g.txt', 'h.ts'].map((f) => node(`C:\\p\\${f}`, 'file', { size: 900, modified: 1790000000 })).concat(node('C:\\p\\lib', 'folder', { child_count: 2, modified: 1790000000 }));
-    const invoke = async (cmd, a) => { if (cmd === 'adapter_root') return node('C:\\p', 'folder', {}); if (cmd === 'adapter_list_children') return a.parentId === 'C:\\p' ? { nodes, total: nodes.length } : { nodes: [], total: 0 }; if (cmd === 'adapter_preview') return { kind: 'text', text: 'line\n'.repeat(60), truncated: false }; if (cmd === 'open_in_app') window.__opened.push(a.id); return cmd === 'watch_start' ? 1 : undefined; };
+    const invoke = async (cmd, a) => { if (cmd === 'open_source') return { source: 1, root: node('C:\\p', 'folder', {}), children: { nodes, total: nodes.length } }; if (cmd === 'adapter_list_children') return a.parentId === 'C:\\p' ? { nodes, total: nodes.length } : { nodes: [], total: 0 }; if (cmd === 'adapter_preview') return { kind: 'text', text: 'line\n'.repeat(60), truncated: false }; if (cmd === 'open_in_app') { window.__opened.push(a.id); window.__openedAt = performance.now(); } return cmd === 'watch_start' ? 1 : undefined; };
     window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => n++, unregisterCallback: () => {} };
   });
-  await desk.goto(page.url()); await prepare(desk); await desk.keyboard.press('h'); await desk.waitForFunction(() => window.__atlas.hands.useHands.getState().status === 'on', null, { timeout: 25000 });
+  await desk.goto(page.url()); await prepare(desk); await desk.keyboard.press('h'); await desk.waitForFunction(() => window.__atlas.hands.useHands.getState().status === 'on', null, { timeout: 25000 }); await desk.evaluate(() => __restCamera());
   const grab = (spot, { hold = 200, gap = 0, times = 1 } = {}) => desk.evaluate(async ({ spot, hold, gap, times }) => {
     if (typeof spot === 'string') await __front(spot); const box = document.querySelector('.detail')?.getBoundingClientRect();
     const p = typeof spot === 'string' ? __px(spot) : { x: box.left + box.width * spot[0], y: box.top + box.height * spot[1] };
@@ -160,11 +180,16 @@ async (page) => {
   const opened = () => desk.evaluate(() => window.__opened.splice(0).map((id) => id.split('\\').pop()).join()); const shown = () => desk.evaluate(() => __atlas.store.getState().detailNode?.label ?? null);
   let g = await grab('a.ts'); check('desktop: closing on a file shows it and opens no app', (await shown()) === 'a.ts' && (await opened()) === '' && g.label === 'Let go to show a.ts', g);
   g = await grab('a.ts'); check('closing on it again opens it in its app', (await opened()) === 'a.ts' && g.label === 'Let go to open a.ts in its app', g); check('and Atlas says so', /Opening a\.ts in its app/.test(await desk.locator('.status').innerText()), await desk.locator('.status').innerText());
-  await grab('a.ts'); check('a third time right after does not open it twice', (await opened()) === ''); await desk.waitForTimeout(2600);
+// Atlas holds this back for 2.5 s after opening. A slow machine may close the pretend hand later than that, when opening again is right, so only a hand that closed in time counts.
+  let third = null; for (let i = 0; i < 4 && !third?.inTime; i++) {
+    if (i > 0) { await desk.waitForTimeout(2700); await grab('a.ts'); }
+    await opened(); third = await desk.evaluate(async () => { const p = __px('a.ts'); await __play(250, () => [p]); await __play(120, (t) => [{ ...p, curl: t }]); await __play(200, () => [{ ...p, curl: 1 }]); const label = __atlas.hands.view.label; const after = Math.round(performance.now() - window.__openedAt); await __play(240, (t) => [{ ...p, curl: 1 - t }]); return { label, after, inTime: after < 2500 && label === 'Let go to open a.ts in its app', opened: window.__opened.splice(0) }; });
+  }
+  check('a third time right after does not open it twice', third.inTime && third.opened.length === 0, third); await desk.waitForTimeout(2600);
   g = await grab([0.5, 0.6]); await desk.screenshot({ path: '.playwright-mcp/hands-open.png' }); check('closing on the panel opens the file too', (await opened()) === 'a.ts' && g.lit && g.aim === 'Close your hand to open a.ts in its app', g);
   await grab('b.ts'); check('closing on another file shows that one', (await shown()) === 'b.ts' && (await opened()) === '');
   await desk.evaluate(async () => { const b = document.querySelector('.detail').getBoundingClientRect(); const p = { x: b.left + 200, y: b.top + 100 }; await __play(300, () => [p]); await __play(200, () => [{ ...p, curl: 1 }]); await __play(300, (t) => [{ x: p.x - 250 * t, y: p.y, curl: 1 }]); await __play(200, () => [{ x: p.x - 250, y: p.y }]); }); check('dragging off the panel opens nothing', (await opened()) === '');
-  await desk.keyboard.press('Escape'); await grab('c.md', { times: 2, gap: 130 }); check('closing twice in a row shows a file, then opens it', (await shown()) === 'c.md' && (await opened()) === 'c.md', await shown());
+  let twice; await desk.keyboard.press('Escape'); await grab('c.md', { times: 2, gap: 130 }); check('closing twice in a row shows a file, then opens it', (await shown()) === 'c.md' && (twice = await opened()) === 'c.md', [await shown(), twice]);
   await desk.close();
   check('no console errors', errors.length === 0, errors);
   return out.join('\n');

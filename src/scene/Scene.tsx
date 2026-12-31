@@ -8,14 +8,13 @@ import { stepLayout } from '../layout/layout-runner';
 import { activate, goBack } from '../state/navigation';
 import { openById } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
-import Camera from './Camera';
-import { DEFAULT_DISTANCE } from './camera-rig';
+import Camera, { FOG } from './Camera';
 import Edges from './Edges';
 import { EditMarker } from './EditMarker';
 import { Labels } from './Labels';
 import Nodes from './Nodes';
-import { FOV } from './pick';
 import { PostFX } from './PostFX';
+import { DEFAULT_DISTANCE, FOV } from './viewport';
 
 const VERT = /* glsl */ `
 varying vec2 vUv;
@@ -103,14 +102,14 @@ export default function Scene() {
 
       <Background />
       {/* Fades the far side of the sphere so the near side reads first. */}
-      <fog attach="fog" args={['#02040a', 7, 24]} />
+      <fog attach="fog" args={['#02040a', ...FOG]} />
 
       <group ref={worldRef}>
         <Nodes />
         <Edges />
         <EditMarker />
       </group>
-      <Labels worldRef={worldRef} />
+      <Labels />
       <PostFX />
     </>
   );

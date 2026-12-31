@@ -13,8 +13,9 @@ export function parentPath(id: string): string {
   const cut = lastSeparator(id);
   if (cut < 0) return id;
   const parent = id.slice(0, cut);
-  // The top of a drive keeps its separator: C:\ and /
-  return parent === '' || parent.endsWith(':') ? id.slice(0, cut + 1) : parent;
+  // The top of a drive or a share keeps its separator: / and C:\ and \\server\share\
+  const isTop = parent === '' || parent.endsWith(':') || /^\\\\[^\\]+\\[^\\]+$/.test(parent);
+  return isTop ? id.slice(0, cut + 1) : parent;
 }
 
 /** True when `id` is somewhere below `folder`. */

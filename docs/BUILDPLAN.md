@@ -240,6 +240,29 @@ If a design decision arises that isn't covered in the docs, stop. Either ask, or
 
 ---
 
+## Phase 12 — Watch and review an agent (desktop)
+
+**Spec docs to load:** superpowers/specs/2026-12-30-desktop-wayfinding-and-review-design.md
+
+9.6, 9.8, 10.2 and 10.3 were still open when this started. Reyansh asked for this phase to go ahead (2026-12-30).
+
+- [x] 12.1 — Diff commands in Rust, with the baseline pinned when watching starts, and their adapter methods.
+- [x] 12.2 — Folder picker and start screen, with recent folders.
+- [x] 12.3 — Changes view in the file panel.
+- [x] 12.4 — Recap with totals, and stepping through changed files.
+- [x] 12.5 — Outline.
+- [x] 12.6 — Upright camera, a front for every folder, Reset.
+- [x] 12.7 — Scene bar and Help.
+- [x] 12.8 — Room for the panels: scene centre, labels, picking.
+- [x] 12.9 — README and out-of-date docs.
+- [x] 12.10 — Acceptance in the real desktop app on Linux.
+- [ ] 12.11 — Reyansh approves the desktop version on Windows.
+- [ ] 12.12 — Browser demo. *Only after 12.11.*
+
+**Acceptance:** the list in the design document.
+
+---
+
 ## After v1 (post-MVP candidates)
 
 Surface to user before starting any of these:

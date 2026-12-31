@@ -6,7 +6,7 @@ Web Audio API. All synthesized in v1, no samples. Small bundle, full control. Re
 
 ## Architecture
 
-`src/audio/synth.ts`. Single `AudioContext` initialized on first user gesture (browser policy; init on app's first click). All events route through a master `GainNode` so a single volume slider works.
+`src/audio/synth.ts`. Single `AudioContext` initialized when the user first turns sound on, with the button or `M`. It starts off. All events route through a master `GainNode` so a single volume slider works.
 
 ```typescript
 class AudioEngine {
@@ -48,7 +48,7 @@ type AudioEvent =
 
 ## Ambient bed
 
-Started after first user gesture. Looped indefinitely.
+Started when sound is first turned on. Looped indefinitely.
 
 - Two `OscillatorNode`s:
   - Fundamental: `sine`, 40 Hz
@@ -107,7 +107,7 @@ All events use the same building blocks: oscillator + gain envelope + optional f
 
 ## Spatialization
 
-**Skip in v1.** Camera at origin, all nodes nearby — spatial audio doesn't earn its complexity. If later we render >100 nodes and want directional cues for off-screen hovers, add a `PannerNode` per event tied to the node's screen-space x position.
+**Skip in v1.** All nodes are in view — spatial audio doesn't earn its complexity. If later we render >100 nodes and want directional cues for off-screen hovers, add a `PannerNode` per event tied to the node's screen-space x position.
 
 ---
 
@@ -153,13 +153,7 @@ Same pattern for each event sound. Schedule everything ahead of time using `setV
 
 ## UI controls
 
-Tiny corner UI:
-
-- Mute toggle (M key)
-- Master volume slider (0.0 – 1.0, default 0.6)
-- Ambient on/off (default on)
-
-Persistence deferred — controls reset on each launch in v1.
+One footer button: sound on or off (`M` key). It is off at every launch. A volume slider and an ambient switch were planned and are not in the UI.
 
 ---
 

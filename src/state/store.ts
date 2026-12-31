@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type * as THREE from 'three';
-import { TRUNCATED_ID, isContainer, metaNumber } from './types';
+import { adapter } from '../adapters';
+import { TRUNCATED_ID, isContainer, isUnlisted, metaNumber, unlisted } from './types';
 import type { Node } from './types';
 
 /** An open node and what is inside it. */
@@ -34,6 +35,8 @@ interface AtlasState {
   /** Node shown in the detail panel. */
   detailNode: Node | null;
   phase: Phase;
+  /** How many levels will be above the open node once every step up asked for is done. */
+  climbTo: number | null;
   status: LoadStatus;
   error: string | null;
   /** Short transient message. `at` makes repeats distinct. */
@@ -47,6 +50,7 @@ interface AtlasState {
   setSelected: (id: string | null) => void;
   setDetail: (node: Node | null) => void;
   setPhase: (phase: Phase) => void;
+  setClimbTo: (climbTo: number | null) => void;
   setStatus: (status: LoadStatus, error?: string) => void;
   notify: (text: string) => void;
 }
@@ -85,6 +89,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   selectedId: null,
   detailNode: null,
   phase: 'idle',
+  climbTo: null,
   status: 'loading',
   error: null,
   notice: null,
@@ -106,16 +111,19 @@ export const useAtlasStore = create<AtlasState>((set) => ({
       const byId = new Map(level.nodes.map((n) => [n.id, n]));
       const isHere = (id: string) => byId.has(id) || id === level.root.id || id === TRUNCATED_ID;
       const keep = (id: string | null) => (id !== null && isHere(id) ? id : null);
-      const detailGone = s.detailNode !== null && !isHere(s.detailNode.id);
+      const { detailNode } = s;
+      const detailGone = detailNode !== null && !isHere(detailNode.id) && !isUnlisted(detailNode);
+      // On the desktop the details stay open, as they show what was in the file.
+      const left = detailNode && adapter.kind === 'tauri' ? unlisted(detailNode) : null;
       return {
         currentNodes: capNodes(level),
         levelNodes: level.nodes,
         levelTotal: level.total,
         hoveredId: keep(s.hoveredId),
         selectedId: keep(s.selectedId),
-        detailNode: detailGone ? null : s.detailNode && (byId.get(s.detailNode.id) ?? s.detailNode),
+        detailNode: detailGone ? left : detailNode && (byId.get(detailNode.id) ?? detailNode),
         notice: detailGone
-          ? { text: `${s.detailNode?.label} was deleted.`, at: Date.now() }
+          ? { text: `${detailNode.label} was deleted.`, at: Date.now() }
           : s.notice,
       };
     }),
@@ -124,6 +132,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   setSelected: (selectedId) => set({ selectedId }),
   setDetail: (detailNode) => set({ detailNode }),
   setPhase: (phase) => set({ phase }),
+  setClimbTo: (climbTo) => set({ climbTo }),
   setStatus: (status, error) => set({ status, error: error ?? null }),
   notify: (text) => set({ notice: { text, at: Date.now() } }),
 }));

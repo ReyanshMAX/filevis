@@ -369,3 +369,48 @@ deployed to https://atlas-files-omega.vercel.app from a clean export, by CLI.
 | Key or personal strings in the bundle | none |
 
 Not checked on the live link: a real webcam and its permission prompt.
+
+## Phase 12 — Watch and review an agent, desktop (2026-12-31)
+
+Answers the hackathon feedback: easier to find your way around, and a clear use. Design:
+`superpowers/specs/2026-12-30-desktop-wayfinding-and-review-design.md`. The browser demo waits for approval.
+
+### Decisions
+- A diff compares with the commit from when watching started, so it stays after the agent commits. A repository the
+  agent makes itself is compared with nothing. **Start over** begins a new comparison.
+- There is no active folder in the backend any more. `open_source` gives each opened folder a number and every command
+  names it, so a slow or failed folder switch can't touch the folder on screen.
+- Working files are read with `std::fs`, not mapped by libgit2: a mapped file could make an agent's save fail on
+  Windows, or end Atlas on Linux.
+- The view is stored as yaw and pitch, so the world can't roll. Every folder opens at a front chosen so that its items
+  and names hide each other as little as possible.
+- Panels reserve their space in `scene/viewport.ts`. Camera, labels, picking and hands all read the shift from there.
+- On Linux, a new folder is searched once for files written before its watch began.
+- 9.6, 9.8, 10.2 and 10.3 were still open when this phase started.
+
+### Fixed after two reviews
+Lost baselines on a quick folder switch, work hidden after `git init`, the mapped files, a recap lost with Live edits
+off, a review that lost its place, search picks and Up presses lost during a transition, panels over items.
+
+### Measured
+| | |
+|---|---|
+| `scripts/desktop-app-check.mjs`, real app on Linux, real git repo | 44 of 44, 51 s |
+| `journey` / `live-check` / `hands-check` / `scene-check` | 24 / 27 / 50 / 39, all pass |
+| `shell-check` / `review-check` / `review-flow-check`, pretend desktop | 104 / 67 / 37, all pass |
+| `cargo test`, Linux | 75 of 77, see known gaps |
+| Typecheck, lint, clippy for Linux and Windows, web build | clean |
+
+`scene-check` crashed once when `hands-check` ran beside it on a fresh dev server, because Vite reloaded the page. It
+passed alone.
+
+### Known gaps
+- Nothing has run on Windows. It compiles for Windows with MinGW, not with MSVC. Wine did not start here, so not even
+  the tests ran.
+- `cargo test` on Windows may not start ("entry point not found"), because the dialog plugin needs a manifest that Tauri
+  gives the app but not the tests.
+- Not checked: the frame rate on a real GPU, a real camera with the new layout, sound, a screen reader, a network share.
+- Two watcher tests fail on Linux: a file saved by replacing it is called created instead of modified.
+- Files that existed before the agent made the repository count as new.
+- At 1000 x 700 some items can sit under a panel, or stay unnamed, while both sides are open.
+- Without git there is no diff, and the panel says so only after the first edit.

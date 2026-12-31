@@ -12,6 +12,9 @@ export const SELECTED = new THREE.Color('#FFE066');
 
 const DAY = 86_400;
 
+/** The open node is drawn larger than it was among its neighbours. */
+export const ROOT_SCALE = 1.35;
+
 /** Shrinks nodes as a level fills up, so 200 of them still leave gaps on the sphere. */
 export function crowdScale(count: number): number {
   return Math.min(1, Math.max(0.5, Math.sqrt(40 / Math.max(count, 1))));

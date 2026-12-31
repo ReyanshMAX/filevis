@@ -9,11 +9,11 @@ import { positionsMap } from './positions-map';
 import { EDITED, glowOf } from './edit-glow';
 import { nodeScales, nodeEmissive } from './instance-overrides';
 import { HOVER, SELECTED, crowdScale, nodeColor, nodeSize } from './node-visuals';
+import { centreScale } from './spot';
 import { commandBus } from '../input/command-bus';
 import { dragState } from '../input/drag-state';
 
 const MAX_INSTANCES = MAX_NODES + 2; // children, the "+N more" node, the centre
-const ROOT_SCALE = 1.35;
 
 /**
  * Instance colours only tint diffuse, so with a shared emissive every node glowed the
@@ -62,14 +62,15 @@ function TypedInstancedMesh({ type, items }: { type: NodeType; items: Item[] }) 
   useFrame(() => {
     const mesh = meshRef.current;
     if (!mesh) return;
-    const { hoveredId, selectedId } = useAtlasStore.getState();
+    const { currentRoot, hoveredId, selectedId } = useAtlasStore.getState();
     const now = Date.now();
     mesh.count = items.length;
     mesh.boundingSphere = EVERYWHERE;
 
     items.forEach(({ node, size, color }, i) => {
       const pos = positionsMap.get(node.id);
-      const s = pos ? size * (nodeScales.get(node.id) ?? 1) : 0;
+      const own = node.id === currentRoot?.id ? centreScale() : 1;
+      const s = pos ? size * own * (nodeScales.get(node.id) ?? 1) : 0;
       matrix.makeScale(s, s, s);
       if (pos) matrix.setPosition(pos);
       mesh.setMatrixAt(i, matrix);
@@ -126,7 +127,7 @@ export default function Nodes() {
       });
       groups.set(node.node_type, list);
     };
-    if (root) add(root, ROOT_SCALE);
+    if (root) add(root, 1);
     for (const n of nodes) add(n, crowd);
     return [...groups];
   }, [root, nodes]);

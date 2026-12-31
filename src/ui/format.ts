@@ -22,3 +22,13 @@ export function formatAge(unixSeconds: number): string {
     day: 'numeric',
   });
 }
+
+/** "1 file", "8 files", "1,200 lines". */
+export function countOf(n: number, thing: string): string {
+  return `${n.toLocaleString('en')} ${thing}${n === 1 ? '' : 's'}`;
+}
+
+/** What "+12 −3" means, in words. */
+export function sayLines(added: number, removed: number): string {
+  return `${countOf(added, 'line')} added, ${removed.toLocaleString('en')} removed`;
+}

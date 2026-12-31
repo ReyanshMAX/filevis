@@ -124,7 +124,8 @@ button:disabled {
 /* Overlays ignore the pointer so drags reach the scene; controls opt back in. */
 .top {
   position: absolute;
-  inset: 1.25rem 1.5rem auto;
+  /* --hands: how far up from the bottom the hand camera's view reaches. Set in App.tsx. */
+  inset: 1.25rem 1.5rem max(4.5rem, var(--hands, 0px) + 1rem);
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -144,8 +145,22 @@ footer div {
 .here {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.75rem;
+  align-self: stretch;
   min-width: 0;
+  min-height: 0;
+}
+
+/* Kept at the bottom, so it stays put while the outline above changes with the folder. */
+.here > .activity {
+  flex: none;
+  max-height: 45%;
+  margin-top: auto;
+  overflow-y: auto;
+}
+
+.here > .path {
+  flex: none;
 }
 
 .path {
@@ -218,6 +233,10 @@ footer div {
   color: var(--dim);
 }
 
+.tools > button {
+  align-self: end;
+}
+
 .search {
   position: relative;
   z-index: 2;
@@ -270,146 +289,7 @@ footer div {
   cursor: default;
 }
 
-.source {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.detail {
-  position: absolute;
-  top: 9rem;
-  right: 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  width: min(22rem, calc(100vw - 3rem));
-  max-height: calc(100vh - 14rem);
-  padding: 1rem;
-  background: var(--glass);
-  border: 1px solid var(--edge);
-  border-left: 2px solid var(--amber);
-}
-
-.detail header {
-  display: flex;
-  gap: 1rem;
-  align-items: start;
-  justify-content: space-between;
-}
-
-.detail h2 {
-  font-size: 1.3rem;
-  font-weight: 600;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.detail header button {
-  padding: 0 0.5rem;
-  font-size: 1.2rem;
-}
-
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.1rem 1rem;
-  color: var(--dim);
-}
-
-.actions {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.actions .aimed {
-  color: var(--amber);
-  border-color: var(--amber);
-}
-
 .by-hand {
-  color: var(--dim);
-}
-
-.preview {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: auto;
-}
-
-.preview img {
-  display: block;
-  max-width: 100%;
-  max-height: 40vh;
-  margin: auto;
-}
-
-.preview pre {
-  margin: 0;
-  font:
-    12px/1.55 'JetBrains Mono',
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.preview em,
-.preview p {
-  color: var(--dim);
-}
-
-.activity {
-  width: 17rem;
-  max-width: 100%;
-  padding: 0.75rem 0;
-  /* Denser than --glass: names in the scene pass right behind these short lines. */
-  background: rgb(4 14 24 / 0.95);
-  border: 1px solid var(--edge);
-  border-left: 2px solid var(--live);
-  pointer-events: auto;
-}
-
-.activity h2 {
-  padding: 0 1rem 0.35rem;
-  font-size: 1rem;
-  font-weight: 500;
-  color: var(--dim);
-}
-
-.activity li button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 0.75rem;
-  width: 100%;
-  padding: 0.25rem 1rem;
-  line-height: 1.3;
-  text-align: left;
-  background: none;
-  border: 0;
-  border-radius: 0;
-}
-
-.activity li button:hover {
-  background: rgb(76 223 233 / 0.12);
-}
-
-.activity li button:focus-visible {
-  outline-offset: -2px;
-}
-
-.activity span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.activity .what {
-  grid-column: 1 / -1;
-  font-size: 0.9rem;
-  color: var(--dim);
-}
-
-.activity .age {
-  font-size: 0.9rem;
   color: var(--dim);
 }
 
@@ -429,6 +309,30 @@ footer div {
   color: var(--dim);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Between the panels, whichever are open. */
+#root:has(.outline, .activity) .status {
+  left: 18.5rem;
+}
+
+#root:has(.detail) .status {
+  right: 23.5rem;
+}
+
+/* The width of .detail.wide in review.css, and its margin. */
+#root:has(.detail.wide) .status {
+  right: calc(clamp(22rem, 40vw - 1rem, 38rem) + 1.5rem);
+}
+
+#root:has(.hands, .hands-message) .status {
+  left: 32rem;
+}
+
+@media (width < 75rem) {
+  #root:has(.hands, .hands-message) .status {
+    left: 18.5rem;
+  }
 }
 
 .status {
@@ -468,6 +372,20 @@ footer {
   justify-content: space-between;
   color: var(--dim);
   pointer-events: none;
+}
+
+/* No room for the demo's note between the buttons: it goes on a line above them. */
+@media (width < 75rem) {
+  footer {
+    flex-wrap: wrap-reverse;
+    row-gap: 0;
+  }
+
+  footer p {
+    flex-basis: 100%;
+    order: 1;
+    text-align: right;
+  }
 }
 
 footer .replay {
@@ -583,4 +501,45 @@ footer div {
   padding: 0.5rem 0.9rem;
   background: var(--glass);
   border: 1px solid var(--edge);
+}
+
+/* As wide as the panels above it, to leave the rest to the scene. Help lists the gestures. */
+@media (width < 75rem) {
+  .hands,
+  .hands-message {
+    width: 17rem;
+  }
+
+  .hands {
+    gap: 0.75rem;
+  }
+
+  .hands canvas {
+    width: 6rem;
+    height: 4.5rem;
+  }
+
+  .hands > div {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  /* Room for the longest texts, so the panels above stay put while the hands move. */
+  .hands h2 {
+    display: -webkit-box;
+    height: 3.9em;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .hands h2 + p {
+    min-height: 2.6em;
+  }
+
+  .hands ul {
+    display: none;
+  }
 }

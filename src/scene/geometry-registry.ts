@@ -8,7 +8,9 @@ export function getGeometry(type: NodeType): THREE.BufferGeometry {
     switch (type) {
       case 'folder':
       case 'project':
-        geometries.set(type, new THREE.IcosahedronGeometry(1, 1));
+        // Turned a little: with an edge straight up, a click on the exact middle of the open
+        // folder goes down the seam between two faces and misses both.
+        geometries.set(type, new THREE.IcosahedronGeometry(1, 1).rotateZ(0.2));
         break;
       case 'file':
         geometries.set(type, new THREE.BoxGeometry(1, 1, 1));

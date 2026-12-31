@@ -16,7 +16,9 @@ import { adapter } from '../adapters';
 import { audioEngine } from '../audio/synth';
 import { SPHERE_RADIUS } from '../layout/spherical-force';
 import { placeInGaps, seedAtCentre, startLayout, stopLayout } from '../layout/layout-runner';
-import { cameraRig } from '../scene/camera-rig';
+import { planLevel } from '../layout/front-view';
+import type { Plan, View } from '../layout/front-view';
+import { cameraRig, openAt, orientationOf, setFront, turnTo, viewOf } from '../scene/camera-rig';
 import { clearInstanceOverrides, nodeEmissive, nodeScales } from '../scene/instance-overrides';
 import { crowdScale } from '../scene/node-visuals';
 import { positionsMap } from '../scene/positions-map';
@@ -40,15 +42,62 @@ const CENTRE = new THREE.Vector3(0, 0, 0);
 
 let epoch = 0;
 
-/** True until another transition starts. Take one before awaiting anything. */
-export function beginRun(): () => boolean {
+/** The view each folder last opened with, for a reset after coming back up to it. */
+const fronts = new Map<string, View>();
+
+/** What an open that has not swapped levels yet came from. */
+let leaving: { crumb: Breadcrumb; id: string } | null = null;
+
+/** Plan a level and remember the view it opens with. */
+function plan(level: Level): Plan {
+  const made = planLevel(level);
+  fronts.set(level.root.id, made.view);
+  return made;
+}
+
+/** The open level as it is now, to come back to. */
+function leaveLevel(): Breadcrumb | null {
+  const { currentRoot, levelNodes, levelTotal } = useAtlasStore.getState();
+  return (
+    currentRoot && {
+      root: currentRoot,
+      nodes: levelNodes,
+      total: levelTotal,
+      positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
+      orientation: cameraRig.orientation.clone(),
+    }
+  );
+}
+
+/**
+ * A folder above the one that is about to be shown. One that is open already stays as the
+ * user knows it. Any other is laid out as if it had been opened and left alone.
+ */
+export function levelAbove(level: Level): Breadcrumb {
+  const { breadcrumbs, currentRoot } = useAtlasStore.getState();
+  const { id } = level.root;
+  const known = id === currentRoot?.id ? leaveLevel() : breadcrumbs.find((c) => c.root.id === id);
+  if (known && capNodes(level).every((n) => known.positions.has(n.id)))
+    return { ...level, positions: known.positions, orientation: known.orientation };
+  const { positions, view } = plan(level);
+  return { ...level, positions, orientation: orientationOf(view) };
+}
+
+function nextRun(): () => boolean {
   const run = ++epoch;
   return () => run === epoch;
+}
+
+/** A move somewhere else. True until another one starts. Take one before awaiting anything. */
+export function beginRun(): () => boolean {
+  useAtlasStore.getState().setClimbTo(null);
+  return nextRun();
 }
 
 /** Stop whatever is running and invalidate it. */
 export function cancelTransitions(): void {
   epoch++;
+  useAtlasStore.getState().setClimbTo(null);
   tweenManager.cancelAll();
   stopLayout();
 }
@@ -76,16 +125,19 @@ export function presentLevel(level: Level, breadcrumbs: Breadcrumb[]): void {
   stopLayout();
   clearInstanceOverrides();
   positionsMap.clear();
+  leaving = null;
+  const isFirst = useAtlasStore.getState().currentRoot === null;
   useAtlasStore.getState().setLevel(level, breadcrumbs);
 
+  const { positions, view } = plan(level);
+  seedAtCentre(positions);
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  positionsMap.set(level.root.id, new THREE.Vector3());
-  seedAtCentre(ids);
   ids.forEach((id, i) => {
     nodeScales.set(id, 0);
     scaleNode(id, 1, SPAWN_MS, (i / ids.length) * STAGGER_TOTAL_MS);
   });
-  settle();
+  settle(true);
+  openAt(view, isFirst ? 1 : SPAWN_MS);
 }
 
 /** Room each node needs around it. */
@@ -93,9 +145,9 @@ function nodeRadius(count: number): number {
   return 0.6 * crowdScale(count);
 }
 
-function settle(): void {
+function settle(straightOut: boolean): void {
   const ids = useAtlasStore.getState().currentNodes.map((n) => n.id);
-  startLayout(ids, nodeRadius(ids.length));
+  startLayout(ids, nodeRadius(ids.length), straightOut);
 }
 
 /**
@@ -127,24 +179,18 @@ export async function refreshLevel(level: Level): Promise<boolean> {
   }
   useAtlasStore.getState().updateLevel(level);
   // Far more arrived than there were gaps for, so the level has to make room.
-  if (gap < 1.5 * nodeRadius(shown.length)) settle();
+  if (gap < 1.5 * nodeRadius(shown.length)) settle(false);
   return true;
 }
 
 export async function openNode(node: Node): Promise<void> {
   const store = useAtlasStore.getState();
   const parent = store.currentRoot;
-  if (store.phase !== 'idle' || !parent) return;
+  const crumb = leaveLevel();
+  if (store.phase !== 'idle' || !parent || !crumb) return;
   const isCurrent = beginRun();
 
-  const crumb: Breadcrumb = {
-    root: parent,
-    nodes: store.levelNodes,
-    total: store.levelTotal,
-    positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
-    orientation: cameraRig.orientation.clone(),
-  };
-
+  leaving = { crumb, id: node.id };
   store.setPhase('charging');
   store.setSelected(node.id);
   store.setDetail(null);
@@ -193,10 +239,11 @@ export async function openNode(node: Node): Promise<void> {
 
 /** Bring back a level at its saved layout. `from` is the node that grows out of the centre. */
 function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string): void {
-  const isCurrent = beginRun();
+  const isCurrent = nextRun();
   tweenManager.cancelAll();
   stopLayout();
   const store = useAtlasStore.getState();
+  leaving = null;
   store.setPhase('collapsing');
   clearInstanceOverrides();
   positionsMap.clear();
@@ -213,12 +260,9 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
   }
   store.setLevel(crumb, breadcrumbs);
 
-  const start = cameraRig.orientation.clone();
-  cameraRig.velocity.x = cameraRig.velocity.y = 0;
-  tweenManager.run('camera', {
-    ms: RESTORE_MS,
-    onUpdate: (t) => cameraRig.orientation.slerpQuaternions(start, crumb.orientation, t),
-  });
+  const view = viewOf(crumb.orientation);
+  setFront(fronts.get(crumb.root.id) ?? view);
+  turnTo(view, RESTORE_MS);
 
   void delay(RESTORE_MS).then(() => {
     if (!isCurrent()) return;
@@ -227,29 +271,38 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
     const unsettled = [...crumb.positions].some(
       ([id, p]) => id !== crumb.root.id && Math.abs(p.length() - SPHERE_RADIUS) > 0.4
     );
-    if (unsettled) settle();
+    if (unsettled) settle(true);
   });
 }
 
-/** Go up to the ancestor at `index`, or one level when omitted. */
+/**
+ * Go up to the ancestor at `index`, or one level when omitted. While a transition runs, it
+ * is remembered and follows on, so every press counts and none goes further than asked.
+ */
 export async function closeTo(index?: number): Promise<void> {
   const store = useAtlasStore.getState();
-  const { breadcrumbs, currentRoot, phase } = store;
-  if (phase === 'charging' && index === undefined) {
-    // Interrupt an open that has not swapped levels yet.
-    if (!currentRoot) return;
-    cancelTransitions();
-    presentLevel(
-      { root: currentRoot, nodes: store.levelNodes, total: store.levelTotal },
-      breadcrumbs
-    );
-    store.setPhase('idle');
+  if (store.phase === 'charging') {
+    // Interrupt an open that has not swapped levels yet. Everything goes back to its place.
+    if (leaving) restoreLevel(leaving.crumb, store.breadcrumbs, leaving.id);
+    if (index === undefined) return;
+  }
+  const from = store.climbTo ?? store.breadcrumbs.length;
+  const target = index ?? from - 1;
+  if (target < 0 || target >= from) return;
+  store.setClimbTo(target);
+  if (useAtlasStore.getState().phase === 'idle') await climb();
+}
+
+/** Close the open level, for the ancestor asked for last. */
+async function climb(): Promise<void> {
+  const store = useAtlasStore.getState();
+  const { breadcrumbs, currentRoot, climbTo } = store;
+  const crumb = climbTo === null ? undefined : breadcrumbs[climbTo];
+  if (climbTo === null || !crumb || !currentRoot) {
+    store.setClimbTo(null);
     return;
   }
-  const target = index ?? breadcrumbs.length - 1;
-  const crumb = breadcrumbs[target];
-  if (phase !== 'idle' || !crumb || !currentRoot) return;
-  const isCurrent = beginRun();
+  const isCurrent = nextRun();
 
   store.setPhase('collapsing');
   audioEngine.playCollapse();
@@ -260,6 +313,16 @@ export async function closeTo(index?: number): Promise<void> {
   }
   await delay(PULL_MS);
   if (!isCurrent()) return;
-  const from = breadcrumbs[target + 1]?.root ?? currentRoot;
-  restoreLevel(crumb, breadcrumbs.slice(0, target), from.id);
+  const from = breadcrumbs[climbTo + 1]?.root ?? currentRoot;
+  restoreLevel(crumb, breadcrumbs.slice(0, climbTo), from.id);
 }
+
+// Whatever ran last, steps up asked for meanwhile come next. Before anything else can start:
+// others look for an idle moment on timers.
+useAtlasStore.subscribe((s, before) => {
+  if (s.phase === 'idle' && before.phase !== 'idle' && s.climbTo !== null) {
+    queueMicrotask(() => {
+      if (useAtlasStore.getState().phase === 'idle') void climb();
+    });
+  }
+});
