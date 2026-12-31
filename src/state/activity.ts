@@ -111,7 +111,9 @@ function scheduleCount(): void {
 
 /** One question at a time, so an answer can never overwrite a newer one. */
 async function countLines(): Promise<void> {
-  const ids = useActivity.getState().edits.flatMap(({ id }) => (uncounted.has(id) ? [id] : []));
+  const { edits, counts } = useActivity.getState();
+  // Those without a count are asked about again, as the folder can have become a repo since.
+  const ids = edits.map((e) => e.id).filter((id) => uncounted.has(id) || counts.get(id) === null);
   uncounted.clear();
   if (ids.length === 0) return;
   const run = watchRun;
