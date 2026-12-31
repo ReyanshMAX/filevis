@@ -3,7 +3,7 @@ import { useAtlasStore } from '../state/store';
 import { cameraRig, finalView, turnTo } from './camera-rig';
 import { nameWidth } from './names';
 import { crowdScale, nodeSize } from './node-visuals';
-import { positionsMap } from './positions-map';
+import { placeOf } from './positions-map';
 import { focalLength, freeWidth, pullBackGoal } from './viewport';
 
 const STEP = THREE.MathUtils.degToRad(2);
@@ -18,7 +18,7 @@ const _v = new THREE.Vector3();
 export function keepSelectedInView(): void {
   const { currentNodes, phase, selectedId } = useAtlasStore.getState();
   const node = currentNodes.find((n) => n.id === selectedId);
-  const pos = node && positionsMap.get(node.id);
+  const pos = node && placeOf(node.id);
   if (!node || !pos || phase !== 'idle' || cameraRig.held) return;
 
   const { yaw, pitch } = finalView();

@@ -4,9 +4,9 @@ import {
   beginRun,
   cancelTransitions,
   closeTo,
+  levelAbove,
   openNode,
   presentLevel,
-  unseenLevel,
 } from '../animation/transitions';
 import { flyToNode } from '../scene/camera-rig';
 import { delay } from '../animation/tween-manager';
@@ -117,7 +117,7 @@ async function jumpTo(path: Level[] | null): Promise<boolean> {
   if (!path || !here) return false;
   const isCurrent = beginRun();
   store.setPhase('settling');
-  presentLevel(here, path.slice(0, -1).map(unseenLevel));
+  presentLevel(here, path.slice(0, -1).map(levelAbove));
   await delay(500);
   if (!isCurrent()) return false;
   store.setPhase('idle');

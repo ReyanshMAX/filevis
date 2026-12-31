@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { positionsMap } from '../scene/positions-map';
+import { homes, positionsMap } from '../scene/positions-map';
 import { ALPHA_MIN, SPHERE_RADIUS, createSimulation, sphereDirections } from './spherical-force';
 import type { SimNode, Simulation } from './spherical-force';
 
@@ -27,18 +27,22 @@ export function startLayout(ids: string[], nodeRadius: number, straightOut: bool
     const p = positionsMap.get(id);
     return p ? [{ id, x: p.x, y: p.y, z: p.z }] : [];
   });
-  const homes = simNodes.map(({ id, x, y, z }) => {
-    const k = SPHERE_RADIUS / (Math.hypot(x, y, z) || 1);
-    return { id, x: x * k, y: y * k, z: z * k };
-  });
+  homes.clear();
+  if (straightOut) {
+    for (const { id, x, y, z } of simNodes)
+      homes.set(id, new THREE.Vector3(x, y, z).setLength(SPHERE_RADIUS));
+  }
   sim =
-    simNodes.length > 0 ? createSimulation(simNodes, nodeRadius, straightOut ? homes : null) : null;
+    simNodes.length > 0
+      ? createSimulation(simNodes, nodeRadius, straightOut ? [...homes.values()] : null)
+      : null;
   owed = 0;
 }
 
 export function stopLayout(): void {
   sim = null;
   simNodes = [];
+  homes.clear();
 }
 
 export function isLayoutRunning(): boolean {
@@ -87,5 +91,8 @@ export function stepLayout(dt: number): void {
   for (const n of simNodes) {
     if (Number.isFinite(n.x + n.y + n.z)) positionsMap.get(n.id)?.set(n.x, n.y, n.z);
   }
-  if (sim.alpha() < ALPHA_MIN) stopLayout();
+  if (sim.alpha() >= ALPHA_MIN) return;
+  // A pixel or so away by now. Exact places make the same view come out the same every time.
+  for (const [id, home] of homes) positionsMap.get(id)?.copy(home);
+  stopLayout();
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { reducedMotion } from '../animation/reduced-motion';
 import { tweenManager } from '../animation/tween-manager';
 import type { View } from '../layout/front-view';
-import { positionsMap } from './positions-map';
+import { placeOf } from './positions-map';
 import { DEFAULT_DISTANCE, pullBack } from './viewport';
 
 /**
@@ -178,7 +178,7 @@ export function finalView(): View {
  * and their names read.
  */
 export function flyToNode(id: string, ms = 700): void {
-  const pos = positionsMap.get(id);
+  const pos = placeOf(id);
   if (!pos || pos.lengthSq() < 1e-4) return;
   const flat = Math.hypot(pos.x, pos.z);
   // At a pole every yaw is as good. Keep this one.

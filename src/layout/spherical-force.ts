@@ -13,6 +13,8 @@ export interface SimNode {
   vz?: number;
 }
 
+type Place = Pick<SimNode, 'x' | 'y' | 'z'>;
+
 export interface Simulation {
   tick(): void;
   alpha(): number;
@@ -51,7 +53,7 @@ function sphereConstraint(radius: number, strength: number) {
 }
 
 /** Pulls every node towards its planned place, so a level settles in the view chosen for it. */
-function homing(homes: SimNode[], strength: number) {
+function homing(homes: Place[], strength: number) {
   let nodes: SimNode[] = [];
   function force() {
     nodes.forEach((n, i) => {
@@ -98,7 +100,7 @@ function speedLimit(maxPerTick: number) {
 export function createSimulation(
   nodes: SimNode[],
   nodeRadius: number,
-  homes: SimNode[] | null
+  homes: Place[] | null
 ): Simulation {
   // SPEC-DEFER: d3-force-3d ships no types
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

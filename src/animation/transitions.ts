@@ -55,8 +55,30 @@ function plan(level: Level): Plan {
   return made;
 }
 
-/** A level that was never on screen, as if it had been opened and left alone. */
-export function unseenLevel(level: Level): Breadcrumb {
+/** The open level as it is now, to come back to. */
+function leaveLevel(): Breadcrumb | null {
+  const { currentRoot, levelNodes, levelTotal } = useAtlasStore.getState();
+  return (
+    currentRoot && {
+      root: currentRoot,
+      nodes: levelNodes,
+      total: levelTotal,
+      positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
+      orientation: cameraRig.orientation.clone(),
+    }
+  );
+}
+
+/**
+ * A folder above the one that is about to be shown. One that is open already stays as the
+ * user knows it. Any other is laid out as if it had been opened and left alone.
+ */
+export function levelAbove(level: Level): Breadcrumb {
+  const { breadcrumbs, currentRoot } = useAtlasStore.getState();
+  const { id } = level.root;
+  const known = id === currentRoot?.id ? leaveLevel() : breadcrumbs.find((c) => c.root.id === id);
+  if (known && capNodes(level).every((n) => known.positions.has(n.id)))
+    return { ...level, positions: known.positions, orientation: known.orientation };
   const { positions, view } = plan(level);
   return { ...level, positions, orientation: orientationOf(view) };
 }
@@ -158,16 +180,9 @@ export async function refreshLevel(level: Level): Promise<boolean> {
 export async function openNode(node: Node): Promise<void> {
   const store = useAtlasStore.getState();
   const parent = store.currentRoot;
-  if (store.phase !== 'idle' || !parent) return;
+  const crumb = leaveLevel();
+  if (store.phase !== 'idle' || !parent || !crumb) return;
   const isCurrent = beginRun();
-
-  const crumb: Breadcrumb = {
-    root: parent,
-    nodes: store.levelNodes,
-    total: store.levelTotal,
-    positions: new Map([...positionsMap].map(([id, p]) => [id, p.clone()])),
-    orientation: cameraRig.orientation.clone(),
-  };
 
   leaving = { crumb, id: node.id };
   store.setPhase('charging');
