@@ -2,9 +2,11 @@
 
 ## Project overview
 
-**Atlas** is a spatial 3D visualizer for files, projects, and tasks. Camera sits at the center of a spherical layout; data nodes surround it. Selecting a node "explodes" it into its children with a fly-through transition (discrete semantic zoom). Hand tracking via webcam is the primary input; mouse and keyboard work as full-parity fallback and dev input.
+**Atlas** is a spatial 3D visualizer for files, projects, and tasks. The open folder sits at the centre of a spherical layout with its contents around it, and the camera looks at it from outside. Selecting a node "explodes" it into its children with a fly-through transition (discrete semantic zoom). Mouse and keyboard do everything. Hand tracking via webcam is optional and starts off.
 
-Designed as a **generic graph-rendering engine with pluggable adapters**. Filesystem is the v1 adapter. Future adapters (git, AST, Supabase) plug in by implementing the same trait.
+Its job: you leave it open while a coding agent works, see where it is working, then review what it changed.
+
+Designed as a **generic graph-rendering engine with pluggable adapters**. Filesystem and git history are implemented. Future adapters (AST, Supabase) plug in by implementing the same trait.
 
 Aesthetic target: the Iron Man 2 scene where Stark discovers a new element. Cyan/blue glowing geometry in dark space, particle-laden transitions, bloom and depth fog. Replicated on a fixed 2D screen.
 
@@ -13,8 +15,10 @@ Aesthetic target: the Iron Man 2 scene where Stark discovers a new element. Cyan
 ## Folder structure
 
 ```
-atlas/
 ├── CLAUDE.md              # this file
+├── README.md
+├── ENV.md
+├── BUILDLOG.md            # the first version's log. A record, do not add to it
 ├── docs/                  # all spec docs (read before coding)
 │   ├── ARCHITECTURE.md
 │   ├── ADAPTERS.md
@@ -24,42 +28,47 @@ atlas/
 │   ├── AUDIO.md
 │   ├── BUILDPLAN.md       # phased build plan with checkboxes
 │   ├── BUILDLOG.md        # session log, append as you go
-│   └── ENV.md
+│   ├── REVIVAL_PLAN.md    # a record
+│   └── superpowers/specs/ # design of the current phase
+├── scripts/               # checks, and the sample project's builder
 ├── src-tauri/             # Rust backend
 │   ├── Cargo.toml
+│   ├── tauri.conf.json
 │   └── src/
 │       ├── main.rs
+│       ├── lib.rs         # commands are registered here
 │       ├── ipc.rs
-│       ├── adapters/
-│       │   ├── mod.rs
-│       │   └── filesystem.rs
-│       └── types.rs
+│       ├── watch.rs       # live edits
+│       ├── diff.rs        # changes compared with git
+│       ├── types.rs
+│       └── adapters/      # mod.rs, filesystem.rs, git.rs
 ├── src/                   # Frontend (TS + React + r3f)
 │   ├── main.tsx
 │   ├── App.tsx
+│   ├── index.css
 │   ├── state/
 │   ├── scene/
 │   ├── layout/
-│   ├── input/
+│   ├── input/             # hands/ holds the hand tracking
 │   ├── animation/
 │   ├── audio/
+│   ├── ui/                # panels over the scene
 │   └── adapters/
 ├── public/
 ├── package.json
 ├── tsconfig.json
-├── vite.config.ts
-└── tauri.conf.json
+└── vite.config.ts
 ```
 
 ---
 
 ## Tech stack
 
-**Frontend:** Tauri 2 · Vite · React 18 · TypeScript · three.js · @react-three/fiber · @react-three/drei · @react-three/postprocessing · d3-force-3d · zustand · @mediapipe/tasks-vision · @tweenjs/tween.js · Web Audio API (native)
+**Frontend:** Tauri 2 · Vite · React 19 · TypeScript · three.js · @react-three/fiber · @react-three/drei · @react-three/postprocessing · d3-force-3d · zustand · @mediapipe/tasks-vision · @tweenjs/tween.js · Web Audio API (native)
 
-**Backend:** Rust · tauri · walkdir · serde · tokio · anyhow · thiserror
+**Backend:** Rust · tauri · serde · tokio · anyhow · git2 · notify
 
-Later adapters pull in: git2, web-tree-sitter
+Later adapters pull in: web-tree-sitter
 
 ---
 
@@ -73,7 +82,7 @@ Later adapters pull in: git2, web-tree-sitter
 - **Input is uniform via the command bus**. Mouse and hand gestures emit the same command shapes. Renderer/animation never branch on input source.
 - **Adapters never compute positions**. Layout is the engine's job.
 - **All animation runs through the tween manager**. No ad-hoc `useFrame` mutations to scene properties.
-- **Rust errors via `anyhow::Result` in app code**, `thiserror` for library-style errors at the adapter boundary.
+- **Rust errors via `anyhow::Result`**, turned into a message for the user in `ipc.rs`.
 - **Filenames in `kebab-case.ts`**, components in `PascalCase.tsx`.
 
 ---
@@ -87,9 +96,16 @@ cargo check             # in src-tauri/, fast Rust syntax check
 cargo clippy            # in src-tauri/, lints
 npm run lint            # eslint
 npm run typecheck       # tsc --noEmit
+cargo test              # in src-tauri/, backend tests
+
+# Browser checks, with `npm run dev` running. DESKTOP=1 adds a pretend desktop backend.
+node scripts/run-check.mjs scripts/journey.js        # also live-check.js, hands-check.js
+
+# The real desktop app on Linux, after: npx tauri build --debug --no-bundle
+node scripts/desktop-app-check.mjs
 ```
 
-No test framework wired in v1. Acceptance is manual per BUILDPLAN.md phase.
+The frontend has no unit test framework. The checks above cover it, with manual acceptance per BUILDPLAN.md phase.
 
 ---
 
@@ -109,6 +125,7 @@ When working on a phase, load CLAUDE.md, BUILDPLAN.md (your phase only), BUILDLO
 | 7 — Hand tracking | INTERACTION.md |
 | 8 — Audio | AUDIO.md |
 | 9 — Second adapter + perf | ADAPTERS.md, RENDERING.md |
+| 12 — Watch and review an agent | superpowers/specs/2026-12-30-desktop-wayfinding-and-review-design.md |
 
 ---
 
