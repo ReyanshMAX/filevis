@@ -55,7 +55,8 @@ try {
   }
   await page.goto(url);
   // The first visit makes Vite bundle dependencies and reload the page. Let that pass.
-  await page.locator('.labels > div:visible').first().waitFor({ timeout: 30_000 });
+  // The desktop app shows no scene before a folder was chosen.
+  await page.locator('.labels > div:visible, .start[open]').first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(3000);
   // The checks are bare function expressions, after a comment.
   const check = (0, eval)(`(${(await readFile(file, 'utf8')).replace(/;\s*$/, '')})`);
