@@ -31,10 +31,18 @@ export class TauriAdapter implements Adapter {
     return invoke<string | null>('pick_folder');
   }
 
-  async watchEdits(rootId: string, onEdits: (edits: FileEdit[]) => void): Promise<() => void> {
+  async watchEdits(
+    rootId: string,
+    onEdits: (edits: FileEdit[]) => void,
+    keepBaseline: boolean
+  ): Promise<() => void> {
     const channel = new Channel<FileEdit[]>();
     channel.onmessage = onEdits;
-    const watchId = await invoke<number>('watch_start', { root: rootId, onEdits: channel });
+    const watchId = await invoke<number>('watch_start', {
+      root: rootId,
+      onEdits: channel,
+      keepBaseline,
+    });
     return () => {
       channel.onmessage = () => {};
       void invoke('watch_stop', { watchId });

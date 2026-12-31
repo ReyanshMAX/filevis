@@ -101,12 +101,13 @@ pub async fn watch_start(
     watches: State<'_, WatchRegistry>,
     root: String,
     on_edits: Channel<Vec<FileEdit>>,
+    keep_baseline: bool,
 ) -> Result<u64, String> {
     let id = watches.next_id();
     let watch = adapters
         .run_on_source(move |source| {
             let root = source.adapter.local_path(&root)?;
-            let baseline = Arc::new(Baseline::default());
+            let baseline = source.baselines.for_watch(keep_baseline);
             let watch = Watch::start(&root, baseline.clone(), move |edits| {
                 on_edits.send(edits).is_ok()
             })?;
