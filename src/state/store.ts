@@ -35,6 +35,8 @@ interface AtlasState {
   /** Node shown in the detail panel. */
   detailNode: Node | null;
   phase: Phase;
+  /** How many levels will be above the open node once every step up asked for is done. */
+  climbTo: number | null;
   status: LoadStatus;
   error: string | null;
   /** Short transient message. `at` makes repeats distinct. */
@@ -48,6 +50,7 @@ interface AtlasState {
   setSelected: (id: string | null) => void;
   setDetail: (node: Node | null) => void;
   setPhase: (phase: Phase) => void;
+  setClimbTo: (climbTo: number | null) => void;
   setStatus: (status: LoadStatus, error?: string) => void;
   notify: (text: string) => void;
 }
@@ -86,6 +89,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   selectedId: null,
   detailNode: null,
   phase: 'idle',
+  climbTo: null,
   status: 'loading',
   error: null,
   notice: null,
@@ -128,6 +132,7 @@ export const useAtlasStore = create<AtlasState>((set) => ({
   setSelected: (selectedId) => set({ selectedId }),
   setDetail: (detailNode) => set({ detailNode }),
   setPhase: (phase) => set({ phase }),
+  setClimbTo: (climbTo) => set({ climbTo }),
   setStatus: (status, error) => set({ status, error: error ?? null }),
   notify: (text) => set({ notice: { text, at: Date.now() } }),
 }));

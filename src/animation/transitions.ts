@@ -83,15 +83,21 @@ export function levelAbove(level: Level): Breadcrumb {
   return { ...level, positions, orientation: orientationOf(view) };
 }
 
-/** True until another transition starts. Take one before awaiting anything. */
-export function beginRun(): () => boolean {
+function nextRun(): () => boolean {
   const run = ++epoch;
   return () => run === epoch;
+}
+
+/** A move somewhere else. True until another one starts. Take one before awaiting anything. */
+export function beginRun(): () => boolean {
+  useAtlasStore.getState().setClimbTo(null);
+  return nextRun();
 }
 
 /** Stop whatever is running and invalidate it. */
 export function cancelTransitions(): void {
   epoch++;
+  useAtlasStore.getState().setClimbTo(null);
   tweenManager.cancelAll();
   stopLayout();
 }
@@ -233,7 +239,7 @@ export async function openNode(node: Node): Promise<void> {
 
 /** Bring back a level at its saved layout. `from` is the node that grows out of the centre. */
 function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string): void {
-  const isCurrent = beginRun();
+  const isCurrent = nextRun();
   tweenManager.cancelAll();
   stopLayout();
   const store = useAtlasStore.getState();
@@ -269,19 +275,34 @@ function restoreLevel(crumb: Breadcrumb, breadcrumbs: Breadcrumb[], from: string
   });
 }
 
-/** Go up to the ancestor at `index`, or one level when omitted. */
+/**
+ * Go up to the ancestor at `index`, or one level when omitted. While a transition runs, it
+ * is remembered and follows on, so every press counts and none goes further than asked.
+ */
 export async function closeTo(index?: number): Promise<void> {
   const store = useAtlasStore.getState();
-  const { breadcrumbs, currentRoot, phase } = store;
-  if (phase === 'charging' && index === undefined) {
+  if (store.phase === 'charging') {
     // Interrupt an open that has not swapped levels yet. Everything goes back to its place.
-    if (leaving) restoreLevel(leaving.crumb, breadcrumbs, leaving.id);
+    if (leaving) restoreLevel(leaving.crumb, store.breadcrumbs, leaving.id);
+    if (index === undefined) return;
+  }
+  const from = store.climbTo ?? store.breadcrumbs.length;
+  const target = index ?? from - 1;
+  if (target < 0 || target >= from) return;
+  store.setClimbTo(target);
+  if (useAtlasStore.getState().phase === 'idle') await climb();
+}
+
+/** Close the open level, for the ancestor asked for last. */
+async function climb(): Promise<void> {
+  const store = useAtlasStore.getState();
+  const { breadcrumbs, currentRoot, climbTo } = store;
+  const crumb = climbTo === null ? undefined : breadcrumbs[climbTo];
+  if (climbTo === null || !crumb || !currentRoot) {
+    store.setClimbTo(null);
     return;
   }
-  const target = index ?? breadcrumbs.length - 1;
-  const crumb = breadcrumbs[target];
-  if (phase !== 'idle' || !crumb || !currentRoot) return;
-  const isCurrent = beginRun();
+  const isCurrent = nextRun();
 
   store.setPhase('collapsing');
   audioEngine.playCollapse();
@@ -292,6 +313,16 @@ export async function closeTo(index?: number): Promise<void> {
   }
   await delay(PULL_MS);
   if (!isCurrent()) return;
-  const from = breadcrumbs[target + 1]?.root ?? currentRoot;
-  restoreLevel(crumb, breadcrumbs.slice(0, target), from.id);
+  const from = breadcrumbs[climbTo + 1]?.root ?? currentRoot;
+  restoreLevel(crumb, breadcrumbs.slice(0, climbTo), from.id);
 }
+
+// Whatever ran last, steps up asked for meanwhile come next. Before anything else can start:
+// others look for an idle moment on timers.
+useAtlasStore.subscribe((s, before) => {
+  if (s.phase === 'idle' && before.phase !== 'idle' && s.climbTo !== null) {
+    queueMicrotask(() => {
+      if (useAtlasStore.getState().phase === 'idle') void climb();
+    });
+  }
+});

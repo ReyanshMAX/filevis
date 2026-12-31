@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTyping } from '../input/is-typing';
 import { stopFollowing } from '../state/activity';
-import { activate, focusNode } from '../state/navigation';
+import { goToNode } from '../state/navigation';
 import { indexedNodes, labelOf, useIndexStatus } from '../state/search-index';
 import { useAtlasStore } from '../state/store';
 import type { Node } from '../state/types';
-import { isContainer } from '../state/types';
 import { fuzzyScore } from './fuzzy';
 
 const MAX_RESULTS = 8;
@@ -57,16 +56,12 @@ export function Search() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  async function choose(hit: Hit) {
+  function choose(hit: Hit) {
     stopFollowing();
     setQuery('');
     setOpen(false);
     input.current?.blur();
-    await focusNode(hit.node);
-    if (isContainer(hit.node)) {
-      await new Promise((r) => setTimeout(r, 750));
-      if (useAtlasStore.getState().selectedId === hit.node.id) activate(hit.node.id);
-    }
+    void goToNode(hit.node);
   }
 
   const showList = open && query.trim() !== '';
@@ -98,7 +93,7 @@ export function Search() {
             const step = e.key === 'ArrowDown' ? 1 : -1;
             if (hits.length) setActive((a) => (a + step + hits.length) % hits.length);
           } else if (e.key === 'Enter' && hits[active]) {
-            void choose(hits[active]);
+            choose(hits[active]);
           } else if (e.key === 'Escape') {
             setQuery('');
             input.current?.blur();
@@ -118,7 +113,7 @@ export function Search() {
               // pointerdown, not click: blur would close the list first
               onPointerDown={(e) => {
                 e.preventDefault();
-                void choose(h);
+                choose(h);
               }}
             >
               <span>{h.node.label}</span>

@@ -27,6 +27,7 @@ async (page) => {
   const at = async (root) => { const ok = await until((r) => window.__atlas?.store.getState().phase === 'idle' && __atlas.store.getState().currentRoot?.id === r, root); await wait(250); return ok; };
   const asked = () => page.evaluate(() => __desk.calls.map(([name, args]) => [name, args.config?.path ?? args.parentId ?? args.root ?? null]));
   const fresh = async (prepare, arg) => { await page.evaluate(() => localStorage.clear()); if (prepare) await page.evaluate(prepare, arg); await page.reload(); await until(() => window.__atlas); await wait(400); };
+  const goTo = async (id) => { await page.evaluate(async (p) => { const { goToNode, untilIdle } = await import('/src/state/navigation.ts'); await untilIdle(); await goToNode(__atlas.searchIndex.nodeOf(p)); }, id); return at(id); };
   const mark = (path, kind = 'modified') => page.evaluate(([p, k]) => __desk.edit(p, k), [path, kind]);
   const away = () => page.mouse.move(400, 15);
   const dist = () => page.evaluate(() => __atlas.rig.cameraRig.targetDistance);
@@ -115,6 +116,23 @@ async (page) => {
   await button('Reset view').click(); await wait(100); check('reset view', Math.abs((await dist()) - d) < 0.01, [d, await dist()]);
   await button('Up to lamp').click(); check('Up to the parent', await at(LAMP), await st());
 
+  // Moves asked for while another is running
+  const deep = () => goTo(`${LAMP}/src/light`);
+  const find = async (text) => { await page.locator('.search input').fill(text); await wait(50); await page.keyboard.press('Enter'); };
+  await row('assets').click(); await wait(120); await find('curve.ts'); check('search during a move opens the file after it', (await until(() => __atlas.store.getState().detailNode?.label === 'curve.ts')) && (await at(`${LAMP}/src/light`)), await st());
+  await deep(); await row('ui').click(); await wait(500); await find('tests'); check('and a folder', await at(`${LAMP}/tests`), await st()); await wait(900); check('which stays open', (await st()).root === `${LAMP}/tests`, await st());
+  const up = page.locator('.scene-bar .back');
+  await deep(); const said = [await up.innerText()]; await up.click(); await wait(100); said.push(await up.innerText()); await wait(250); await up.click(); await wait(50); said.push(await up.innerText());
+  check('two quick clicks on Up go up two levels', (await at(LAMP)) && (await st()).up.length === 0, await st()); await wait(1200); check('and no further', (await st()).root === LAMP, await st());
+  check('the label says where the next click leads', said.join() === 'Up to src,Up to lamp,Up', said);
+  await row('src').click(); await wait(100); said.length = 0; said.push(await up.innerText()); await up.click(); check('during an open, Up leads back out of it', said[0] === 'Up to lamp' && (await at(LAMP)), [said, await st()]);
+  await deep(); await page.keyboard.press('Backspace'); await wait(350); await page.keyboard.press('Backspace'); check('so does Backspace', (await at(LAMP)), await st());
+  await deep(); await page.mouse.click(700, 100, { button: 'right' }); await wait(350); await page.mouse.click(700, 100, { button: 'right' }); check('and right-click', (await at(LAMP)), await st());
+  await deep(); await page.keyboard.press('Backspace'); await wait(1200); check('one press goes up one level', (await st()).root === `${LAMP}/src` && (await st()).phase === 'idle', await st());
+  await row('light').click(); await wait(450); await page.keyboard.press('Backspace'); await wait(2200); check('a press while a folder unfolds closes that one only', (await st()).root === `${LAMP}/src` && (await st()).phase === 'idle', await st());
+  await deep(); for (let i = 0; i < 6; i++) { await page.keyboard.press('Backspace'); await wait(60); } await at(LAMP); await wait(1200); check('many presses stop at the top', (await st()).root === LAMP && (await st()).phase === 'idle', await st());
+  await row('src').click(); check('and are forgotten there', (await at(`${LAMP}/src`)) && (await wait(1000), (await st()).root) === `${LAMP}/src`, await st()); await page.locator('.path ol button').first().click(); await at(LAMP);
+
   // Hiding
   await page.keyboard.press('l'); await wait(100); check('L hides the outline', (await page.locator('.outline').count()) === 0 && (await button('Show outline').count()) === 1);
   await page.reload(); await at(LAMP); check('remembered after a reload', (await page.locator('.outline').count()) === 0);
@@ -134,7 +152,20 @@ async (page) => {
   await page.evaluate(() => __atlas.store.getState().notify('A notice long enough to need more than one line between the two panels')); await wait(100);
   let b = await boxes(); check('nothing overlaps at 1000 x 700 with a file open', b.found === 8 && b.clash.length === 0 && b.outside.length === 0 && b.share < 0.46, b); await shot('small');
   await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'starting' })); await wait(200); b = await boxes(); check('nor with the hands view', b.found === 9 && b.clash.length === 0, b); await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'off' }));
-  await page.setViewportSize({ width: 1400, height: 900 });
+  for (const [width, height] of [[1400, 900], [1000, 700]]) {
+    await page.setViewportSize({ width, height }); await page.keyboard.press('Escape'); await goTo(LAMP); await away();
+    await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'on' })); await button('Reset view').click(); await wait(2500);
+    const covered = () => page.evaluate(async () => {
+      const { spotOf } = await import('/src/scene/pick.ts'); const r = document.querySelector('.hands').getBoundingClientRect();
+      return __atlas.store.getState().currentNodes.filter((n) => { const p = spotOf(n); return p.x + p.radius > r.left && p.x - p.radius < r.right && p.y + p.radius > r.top && p.y - p.radius < r.bottom; }).map((n) => n.label);
+    });
+    const names = await page.locator('.labels > div:visible').count(); check(`with hands on, every name is there at ${width}`, names === 7, names); await shot(`hands-${width}`);
+    const under = await covered(); await row('assets').click(); await at(`${LAMP}/assets`); await wait(1500); under.push(...(await covered())); check(`and nothing is behind their view at ${width}`, under.length === 0, under); await shot(`hands-full-${width}`);
+    await goTo(`${LAMP}/src`); await row('main.ts').click(); await wait(400); b = await boxes(); check(`and no panel at ${width}`, b.found === 8 && b.clash.length === 0 && b.outside.length === 0, b); await shot(`hands-file-${width}`);
+    await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'off' })); await wait(100);
+    await page.keyboard.press('?'); await wait(150); const fit = await help.evaluate((d) => ({ content: d.scrollHeight, room: d.clientHeight })); check(`help fits at ${width}`, fit.content <= fit.room, fit); await shot(`help-${width}`); await page.keyboard.press('Escape');
+  }
+  await page.keyboard.press('Escape'); await page.setViewportSize({ width: 1400, height: 900 });
 
   // A folder of 5000
   await page.evaluate((root) => { for (let i = 1; i <= 5000; i++) __desk.files.set(`${root}/huge/part-${String(i).padStart(4, '0')}.txt`, { text: 'x', size: 1, modified: 1.79e9 }); }, LAMP);
