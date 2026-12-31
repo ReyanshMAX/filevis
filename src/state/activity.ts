@@ -181,9 +181,13 @@ function sync(): void {
   watchedId = target.id;
   useActivity.setState({ watching: true, ...nothingYet() });
   adapter
-    .watchEdits(target.id, (edits) => {
-      if (run === watchRun && edits.length > 0) record(edits);
-    })
+    .watchEdits(
+      target.id,
+      (edits) => {
+        if (run === watchRun && edits.length > 0) record(edits);
+      },
+      false
+    )
     .then(
       (stopThis) => {
         if (run === watchRun) stopWatch = stopThis;

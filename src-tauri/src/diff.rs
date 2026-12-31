@@ -113,6 +113,15 @@ impl Baselines {
         lock(&self.current).1.clone()
     }
 
+    /// The one a new watch adds to: the current one, or an empty one to start over.
+    pub fn for_watch(&self, keep: bool) -> Arc<Baseline> {
+        if keep {
+            self.current()
+        } else {
+            Arc::default()
+        }
+    }
+
     /// Does nothing if a watch that was asked for later has already started. A watch that
     /// stops leaves its baseline, so its edits can still be reviewed.
     pub fn replace(&self, watch_id: u64, baseline: Arc<Baseline>) {
@@ -1325,6 +1334,31 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(comparer.repos.len(), 2);
+    }
+
+    #[test]
+    fn a_watch_can_keep_the_baseline_or_start_over() {
+        let project = Project::with(&[("a.txt", "one\n")]);
+        let baselines = Baselines::default();
+        let count = |project: &Project| {
+            let baseline = baselines.current();
+            let mut comparer = Comparer::new(&project.adapter, &baseline);
+            count_of(&comparer.compare(&project.id("a.txt"), MAX_LINES).unwrap())
+        };
+        let start = |watch_id, keep| {
+            let baseline = baselines.for_watch(keep);
+            baseline.pin_repo_at(&project.root);
+            baselines.replace(watch_id, baseline);
+        };
+        // Nothing to keep yet, so this one pins.
+        start(1, true);
+        project.write("a.txt", "two\n");
+        project.commit();
+        assert_eq!(count(&project), Some((1, 1)));
+        start(2, true);
+        assert_eq!(count(&project), Some((1, 1)));
+        start(3, false);
+        assert_eq!(count(&project), None);
     }
 
     /// The recap leaves out the first group and lists the second without a count.
