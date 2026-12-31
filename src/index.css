@@ -320,13 +320,17 @@ footer div {
   right: 23.5rem;
 }
 
+/* The width of .detail.wide in review.css, and its margin. */
+#root:has(.detail.wide) .status {
+  right: calc(clamp(22rem, 40vw - 1rem, 38rem) + 1.5rem);
+}
+
 #root:has(.hands, .hands-message) .status {
   left: 32rem;
 }
 
 @media (width < 75rem) {
   #root:has(.hands, .hands-message) .status {
-    bottom: calc(var(--hands) + 1rem);
     left: 18.5rem;
   }
 }
@@ -497,4 +501,45 @@ footer div {
   padding: 0.5rem 0.9rem;
   background: var(--glass);
   border: 1px solid var(--edge);
+}
+
+/* As wide as the panels above it, to leave the rest to the scene. Help lists the gestures. */
+@media (width < 75rem) {
+  .hands,
+  .hands-message {
+    width: 17rem;
+  }
+
+  .hands {
+    gap: 0.75rem;
+  }
+
+  .hands canvas {
+    width: 6rem;
+    height: 4.5rem;
+  }
+
+  .hands > div {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  /* Room for the longest texts, so the panels above stay put while the hands move. */
+  .hands h2 {
+    display: -webkit-box;
+    height: 3.9em;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .hands h2 + p {
+    min-height: 2.6em;
+  }
+
+  .hands ul {
+    display: none;
+  }
 }

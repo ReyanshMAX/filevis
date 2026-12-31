@@ -107,9 +107,12 @@ Tested on Windows 11, before the review parts were added:
 - Opening files in their default app and showing them in File Explorer
 - 60 fps with 201 nodes, and while following edits, on Intel integrated graphics
 
-New on 30 December 2026: the start screen, the outline, the scene bar and Help, the upright scene, and reviewing changes. **None of this has been tested on Windows yet.** Nor has it been tried with a real camera or GPU.
+New on 30 December 2026: the start screen, the outline, the scene bar and Help, the upright scene, and reviewing changes. These were tested in two ways:
 
-<!-- TODO(merge): say what passed on Linux in scripts/desktop-app-check.mjs after the merge, and in Chromium with a pretend backend. -->
+- The real desktop app on Linux, in a virtual display, with `scripts/desktop-app-check.mjs` and a real git repository. Files were edited, created, deleted and committed, and every diff and line count matched `git diff`.
+- The page in Chromium, with a pretend desktop backend and with the sample project.
+
+**None of this has been tested on Windows yet.** Nor has the new layout been tried with a real camera or GPU, and sound was not tested.
 
 Limits:
 

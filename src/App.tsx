@@ -10,6 +10,7 @@ import { useHands } from './input/hands/tracker';
 import { useMouseInput } from './input/mouse';
 import { labelAt } from './scene/Labels';
 import Scene from './scene/Scene';
+import { reserve } from './scene/viewport';
 import { startActivity } from './state/activity';
 import { startFollow } from './state/follow';
 import { loadInitial } from './state/navigation';
@@ -50,11 +51,15 @@ function SoundToggle() {
   );
 }
 
-/** The other panels end above whatever the hands show, which changes height as it goes. */
+/** Room between a panel at the side and the scene. */
+const MARGIN_PX = 16;
+
+/** The scene keeps clear of whatever the hands show, and the other panels end above it. */
 function useRoomForHands() {
   useEffect(() => {
     const observer = new ResizeObserver(measure);
     let watched: Element | null = null;
+    let free: (() => void) | null = null;
     function measure() {
       const view = document.querySelector('.hands, .hands-message');
       if (view !== watched) {
@@ -62,8 +67,14 @@ function useRoomForHands() {
         if (view) observer.observe(view);
         watched = view;
       }
-      const taken = view ? window.innerHeight - view.getBoundingClientRect().top : 0;
+      const box = view?.getBoundingClientRect();
+      const taken = box ? window.innerHeight - box.top : 0;
       document.documentElement.style.setProperty('--hands', `${Math.ceil(taken)}px`);
+      if (box) free = reserve('hands', 'left', Math.ceil(box.right) + MARGIN_PX);
+      else {
+        free?.();
+        free = null;
+      }
     }
     measure();
     // Starting, running and failed are different elements, drawn after this runs.
@@ -71,6 +82,7 @@ function useRoomForHands() {
     return () => {
       changes();
       observer.disconnect();
+      free?.();
     };
   }, []);
 }

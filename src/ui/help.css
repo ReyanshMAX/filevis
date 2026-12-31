@@ -134,3 +134,32 @@
 .colours .rest::before {
   background: #7c8b95;
 }
+
+/* The smallest window. All of it still fits, a little closer together. */
+@media (height < 52rem) {
+  .help {
+    max-height: calc(100vh - 2rem);
+    font-size: 0.95rem;
+  }
+
+  .help > div {
+    padding-bottom: 0.9rem;
+  }
+
+  .help header {
+    padding: 0.6rem 0 0.3rem;
+  }
+
+  .help h2 {
+    font-size: 1.3rem;
+  }
+
+  .help section + section,
+  .help .columns + section {
+    margin-top: 0.7rem;
+  }
+
+  .help dl > div {
+    padding: 0.1rem 0;
+  }
+}

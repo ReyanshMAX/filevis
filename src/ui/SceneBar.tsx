@@ -6,7 +6,13 @@ import './scene-bar.css';
 
 /** Buttons for moving around: up, reset, zoom and help. */
 export function SceneBar() {
-  const parent = useAtlasStore((s) => s.breadcrumbs[s.breadcrumbs.length - 1]?.root.label ?? null);
+  // Where the next press leads, also while the view is still on its way: out of a folder
+  // that is just opening, or one above the last level asked for.
+  const parent = useAtlasStore((s) =>
+    s.phase === 'charging'
+      ? s.currentRoot?.label
+      : s.breadcrumbs[(s.climbTo ?? s.breadcrumbs.length) - 1]?.root.label
+  );
   // Back closes the file panel before it goes up.
   const file = useAtlasStore((s) => (isFileOpen(s) ? s.detailNode?.label : null));
   const back = file ? `Close ${file}` : parent ? `Up to ${parent}` : 'Up';
