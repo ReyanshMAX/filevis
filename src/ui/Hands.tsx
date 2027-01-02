@@ -13,6 +13,7 @@ import {
 import type { HandSample } from '../input/hands/types';
 import { isTyping } from '../input/is-typing';
 import { spotOf } from '../scene/pick';
+import { Icon } from './Icon';
 
 const WIDTH = 176;
 const HEIGHT = 132;
@@ -51,8 +52,15 @@ export function HandsToggle() {
   }, []);
 
   return (
-    <button aria-pressed={status === 'on'} onClick={toggleHands}>
-      {status === 'starting' ? 'Starting hands…' : `Hands ${status}`}
+    <button
+      className="plain square"
+      title={status === 'starting' ? 'Starting hands…' : `Hands are ${status} (key: H)`}
+      aria-label="Hands"
+      aria-pressed={status !== 'off'}
+      aria-busy={status === 'starting'}
+      onClick={toggleHands}
+    >
+      <Icon name="hand" />
     </button>
   );
 }

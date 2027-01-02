@@ -1,18 +1,58 @@
 :root {
+  /* The scene's own background. */
   --void: #02040a;
-  --glass: rgb(4 14 24 / 0.88);
-  --edge: #1a5f6f;
-  --light: #ddf6fa;
-  --dim: #8fb3bf;
-  --cyan: #4cdfe9;
-  --amber: #ffe066;
-  /* Live edits. Also EDITED in scene/edit-glow.ts. */
+  /* Panels lie over the scene, so names passing behind them must not show through. */
+  --panel: rgb(13 16 20 / 0.95);
+  --panel-solid: #0d1014;
+  /* Steps up from a panel: a control, under the pointer, switched on. */
+  --raise-1: rgb(225 235 245 / 0.05);
+  --raise-2: rgb(225 235 245 / 0.1);
+  --raise-3: rgb(225 235 245 / 0.17);
+  --line: rgb(225 235 245 / 0.1);
+  --line-strong: rgb(225 235 245 / 0.18);
+
+  --text: #e8edf1;
+  --text-2: #a9b4bd;
+  --text-3: #84909a;
+
+  /* Colours with one meaning each. What a thing is, as in scene/node-visuals.ts. */
+  --folder: #2196f3;
+  --file: #4cdfe9;
+  /* What the agent touched. Also EDITED in scene/edit-glow.ts. */
   --live: #ff5c9a;
+  /* What you selected. */
+  --selected: #ffe066;
+  --problem: #ffb4a8;
+
+  --size-s: 14px;
+  --size-m: 16px;
+  --size-l: 20px;
+  --size-xl: 28px;
+  --mono: 12px/18px 'JetBrains Mono', monospace;
+
+  /* A panel, a control on it, and a mark on that. */
+  --round-l: 12px;
+  --round-m: 8px;
+  --round-s: 4px;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 120ms;
+
+  /* The frame the panels sit in. */
+  --gap: 16px;
+  --side: 280px;
+  --bar: 44px;
+  /* Up to here from the bottom is the bar's. */
+  --above-bar: calc(var(--gap) + var(--bar) + 12px);
+  --detail: 352px;
+  /* Code needs longer lines. 24rem in the smallest window, 34rem in the default one. */
+  --detail-wide: clamp(352px, 40vw - 16px, 608px);
+
   color-scheme: dark;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--light);
+  font-size: var(--size-m);
+  line-height: 20px;
+  color: var(--text);
   background: var(--void);
 }
 
@@ -20,6 +60,33 @@
 ::before,
 ::after {
   box-sizing: border-box;
+}
+
+/* Chromium, and with it the desktop app on Windows, draws arrows on the standard thin ones. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(225 235 245 / 0.22) content-box;
+  border: 3px solid transparent;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(225 235 245 / 0.4);
+}
+
+::-webkit-scrollbar-corner {
+  background: none;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(225 235 245 / 0.22) transparent;
+  }
 }
 
 html,
@@ -32,6 +99,7 @@ body,
 
 h1,
 h2,
+h3,
 p,
 ol,
 ul {
@@ -39,6 +107,14 @@ ul {
   padding: 0;
   list-style: none;
 }
+
+h1,
+h2,
+h3 {
+  font-weight: 500;
+}
+
+/* ---- Controls ---- */
 
 button,
 input,
@@ -49,31 +125,158 @@ select {
 
 button,
 select {
-  padding: 0.35rem 0.75rem;
-  background: var(--glass);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  background-color: var(--raise-1);
+  border: 1px solid var(--line);
+  border-radius: var(--round-m);
   cursor: pointer;
+  transition:
+    color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
 }
 
-button:hover {
-  border-color: var(--cyan);
+button {
+  white-space: nowrap;
+}
+
+button:hover,
+select:hover {
+  background-color: var(--raise-2);
+}
+
+button:active {
+  background-color: var(--raise-3);
+}
+
+button.primary {
+  height: 36px;
+  font-weight: 500;
+  color: var(--panel-solid);
+  background-color: var(--text);
+  border-color: transparent;
+}
+
+button.primary:hover {
+  background-color: #fff;
+}
+
+button.primary:active {
+  background-color: #ccd4da;
+}
+
+/* Only its words or its icon, until the pointer is on it. */
+button.plain {
+  color: var(--text-2);
+  background-color: transparent;
+  border-color: transparent;
+}
+
+button.plain:hover {
+  color: var(--text);
+  background-color: var(--raise-2);
+}
+
+button.square {
+  flex: none;
+  width: 32px;
+  padding: 0;
 }
 
 button[aria-pressed='true'] {
-  color: var(--void);
-  background: var(--cyan);
+  color: var(--text);
+  background-color: var(--raise-3);
+  border-color: var(--line-strong);
 }
 
-button:disabled {
-  opacity: 0.5;
+button:disabled,
+button[aria-disabled='true'] {
   cursor: default;
+  opacity: 0.45;
+}
+
+input[type='text'] {
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  background-color: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--round-m);
+}
+
+input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
 }
 
 :focus-visible {
-  outline: 2px solid var(--amber);
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }
+
+input[type='text']:focus-visible {
+  outline-width: 1px;
+  outline-offset: 0;
+  border-color: var(--text);
+}
+
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The shapes and colours things have in the scene. */
+.mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--file);
+}
+
+.mark.folder {
+  background: var(--folder);
+  border-radius: 50%;
+}
+
+.path-text {
+  display: flex;
+  min-width: 0;
+}
+
+.path-text span {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Only the part before it gives way, unless there is no room for the name itself. */
+.path-text span:last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Scene ---- */
 
 .stage {
   position: absolute;
@@ -93,6 +296,7 @@ button:disabled {
   pointer-events: none;
 }
 
+/* The size is also in scene/names.ts. */
 .labels > div {
   position: absolute;
   top: 0;
@@ -110,6 +314,8 @@ button:disabled {
 .leader {
   position: absolute;
   inset: 0;
+  /* A layer of its own. It changes with every move, and the panels beside it do not. */
+  will-change: transform;
   width: 100%;
   height: 100%;
   pointer-events: none;
@@ -117,19 +323,20 @@ button:disabled {
 
 .leader polyline {
   fill: none;
-  stroke: var(--amber);
+  stroke: var(--selected);
   stroke-width: 1.25;
 }
 
-/* Overlays ignore the pointer so drags reach the scene; controls opt back in. */
+/* ---- The frame. Overlays ignore the pointer so drags reach the scene; controls opt in. ---- */
+
 .top {
   position: absolute;
   /* --hands: how far up from the bottom the hand camera's view reaches. Set in App.tsx. */
-  inset: 1.25rem 1.5rem max(4.5rem, var(--hands, 0px) + 1rem);
+  inset: var(--gap) var(--gap) max(var(--above-bar), var(--hands, 0px) + 12px);
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 2rem;
+  gap: 32px;
   pointer-events: none;
 }
 
@@ -145,240 +352,274 @@ footer div {
 .here {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 12px;
   align-self: stretch;
   min-width: 0;
   min-height: 0;
-}
-
-/* Kept at the bottom, so it stays put while the outline above changes with the folder. */
-.here > .activity {
-  flex: none;
-  max-height: 45%;
-  margin-top: auto;
-  overflow-y: auto;
 }
 
 .here > .path {
   flex: none;
 }
 
+/*
+ * Kept at the bottom, so it stays put while the outline above changes with the folder. When
+ * there is little room, the outline gives way first.
+ */
+.here > .activity {
+  flex: 0 1 auto;
+  max-height: 66%;
+  margin-top: auto;
+}
+
 .path {
   min-width: 0;
-}
-
-.heading {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-}
-
-.heading button {
-  flex: none;
-  padding: 0.2rem 0.6rem;
 }
 
 .path ol {
   display: flex;
   flex-wrap: wrap;
+  font-size: var(--size-s);
 }
 
-.path li::after {
+.path li + li::before {
   content: '/';
-  margin: 0 0.4rem;
-  color: var(--edge);
+  margin: 0 6px;
+  color: var(--text-3);
 }
 
 .path ol button {
+  height: auto;
   padding: 0;
-  color: var(--dim);
+  color: var(--text-2);
   background: none;
   border: 0;
+  border-radius: var(--round-s);
 }
 
 .path ol button:hover {
-  color: var(--cyan);
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.heading {
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }
 
 .path h1 {
   overflow: hidden;
-  font-size: 2.1rem;
+  font-size: var(--size-xl);
   font-weight: 600;
-  line-height: 1.15;
+  line-height: 32px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .path p {
-  color: var(--dim);
+  font-size: var(--size-s);
+  color: var(--text-2);
 }
 
 .tools {
+  position: relative;
+  z-index: 2;
   display: flex;
-  flex: 0 1 22rem;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.tools input {
-  width: 100%;
-  min-width: 0;
-  padding: 0.45rem 0.75rem;
-  background: var(--glass);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
-}
-
-.tools input::placeholder {
-  color: var(--dim);
+  flex: 0 1 var(--detail);
+  gap: 8px;
 }
 
 .tools > button {
-  align-self: end;
+  flex: none;
+  height: 36px;
+  background-color: var(--panel);
+  border-color: var(--line-strong);
+}
+
+.tools > button:hover {
+  background-color: #1b2026;
 }
 
 .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.search .field {
   position: relative;
-  z-index: 2;
+}
+
+.search .icon {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.search input {
+  width: 100%;
+  padding-left: 36px;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: var(--size-s);
+  line-height: 18px;
+  color: var(--text-2);
+  text-align: center;
+  background: var(--raise-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--round-s);
 }
 
 .search kbd {
   position: absolute;
-  top: 0.45rem;
-  right: 0.75rem;
-  font: inherit;
-  color: var(--dim);
+  top: 8px;
+  right: 8px;
   pointer-events: none;
 }
 
+/* Wider than the field: a name and its folder have to fit side by side. */
 .search ul {
   position: absolute;
-  inset: calc(100% + 4px) 0 auto;
-  background: var(--glass);
-  border: 1px solid var(--edge);
-  border-radius: 3px;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 480px;
+  padding: 4px;
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--round-l);
 }
 
 .search li {
+  position: relative;
   display: flex;
-  gap: 1rem;
-  justify-content: space-between;
-  padding: 0.4rem 0.75rem;
+  gap: 8px;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--round-m);
   cursor: pointer;
 }
 
-.search li span {
+.search li > .name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.search li > .path-text {
+  flex: 1 1000 auto;
+  justify-content: end;
+  min-width: 35%;
+  padding-left: 16px;
+  font-size: var(--size-s);
+  color: var(--text-2);
 }
 
 .search li[aria-selected='true'] {
-  color: var(--void);
-  background: var(--amber);
-}
-
-.search small {
-  flex: none;
-  color: inherit;
-  opacity: 0.75;
+  background: var(--raise-2);
 }
 
 .search .none {
-  color: var(--dim);
+  height: auto;
+  min-height: 32px;
+  color: var(--text-2);
   cursor: default;
 }
 
-.by-hand {
-  color: var(--dim);
-}
-
-.unseen {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.id {
-  flex: none;
-  overflow: hidden;
-  font-size: 0.85rem;
-  color: var(--dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Between the panels, whichever are open. */
-#root:has(.outline, .activity) .status {
-  left: 18.5rem;
-}
-
-#root:has(.detail) .status {
-  right: 23.5rem;
-}
-
-/* The width of .detail.wide in review.css, and its margin. */
-#root:has(.detail.wide) .status {
-  right: calc(clamp(22rem, 40vw - 1rem, 38rem) + 1.5rem);
-}
-
-#root:has(.hands, .hands-message) .status {
-  left: 32rem;
-}
-
-@media (width < 75rem) {
-  #root:has(.hands, .hands-message) .status {
-    left: 18.5rem;
-  }
-}
+/* ---- Messages, between the panels, whichever are open ---- */
 
 .status {
   position: absolute;
-  inset: auto 0 5rem;
+  inset: auto 0 calc(var(--above-bar) + 4px);
   display: grid;
-  gap: 0.5rem;
+  gap: 8px;
   justify-items: center;
-  padding: 0 1.5rem;
+  padding: 0 24px;
   text-align: center;
   pointer-events: none;
 }
 
+#root:has(.outline, .activity) .status {
+  left: calc(var(--gap) + var(--side));
+}
+
+#root:has(.detail) .status {
+  right: calc(var(--gap) + var(--detail));
+}
+
+#root:has(.detail.wide) .status {
+  right: calc(var(--gap) + var(--detail-wide));
+}
+
+#root:has(.hands, .hands-message) .status {
+  left: 480px;
+}
+
+@media (width < 75rem) {
+  #root:has(.hands, .hands-message) .status {
+    left: calc(var(--gap) + var(--side));
+  }
+}
+
 .status p {
-  padding: 0.4rem 0.9rem;
-  background: var(--glass);
-  border-radius: 3px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--round-m);
 }
 
 .status button {
-  margin-top: 0.5rem;
+  margin-top: 8px;
+  background-color: var(--panel-solid);
   pointer-events: auto;
 }
 
+/* ---- The bar at the bottom ---- */
+
+footer {
+  position: absolute;
+  inset: auto var(--gap) var(--gap);
+  display: flex;
+  gap: 32px;
+  align-items: end;
+  justify-content: space-between;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
 footer p {
+  align-self: center;
   text-shadow:
     0 0 6px var(--void),
     0 0 10px var(--void);
 }
 
-footer {
-  position: absolute;
-  inset: auto 1.5rem 1.25rem;
+.bar {
   display: flex;
-  gap: 2rem;
-  align-items: end;
-  justify-content: space-between;
-  color: var(--dim);
-  pointer-events: none;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  height: var(--bar);
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--round-l);
 }
 
 /* No room for the demo's note between the buttons: it goes on a line above them. */
 @media (width < 75rem) {
   footer {
     flex-wrap: wrap-reverse;
-    row-gap: 0;
+    row-gap: 4px;
   }
 
   footer p {
@@ -388,16 +629,7 @@ footer {
   }
 }
 
-footer .replay {
-  border-color: var(--live);
-}
-
-footer div {
-  display: flex;
-  flex: none;
-  gap: 0.5rem;
-  align-items: center;
-}
+/* ---- Hands ---- */
 
 .cursors {
   position: absolute;
@@ -410,7 +642,7 @@ footer div {
 .cursors circle,
 .cursors line {
   fill: none;
-  stroke: var(--light);
+  stroke: var(--text);
   stroke-width: 1.5;
 }
 
@@ -419,104 +651,110 @@ footer div {
 }
 
 .cursors .aim.held {
-  stroke: var(--amber);
+  stroke: var(--selected);
   stroke-width: 2.5;
   opacity: 1;
 }
 
 .cursors .dot {
-  fill: var(--light);
+  fill: var(--text);
   stroke: none;
 }
 
 .cursors .fill {
-  stroke: var(--amber);
+  stroke: var(--selected);
   stroke-width: 3;
 }
 
 .cursors .closed .ring {
-  stroke: var(--amber);
+  stroke: var(--selected);
   stroke-width: 3;
 }
 
 .cursors line {
-  stroke: var(--amber);
+  stroke: var(--selected);
   opacity: 0.6;
 }
 
-.hands {
+.hands,
+.hands-message {
   position: absolute;
-  bottom: 4.5rem;
-  left: 1.5rem;
+  bottom: var(--above-bar);
+  left: var(--gap);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--round-l);
+}
+
+.hands {
   display: flex;
-  gap: 1rem;
-  padding: 0.75rem;
-  background: var(--glass);
-  border: 1px solid var(--edge);
+  gap: 16px;
+  padding: 12px;
+}
+
+.hands-message {
+  max-width: 384px;
+  padding: 12px 16px;
 }
 
 .hands canvas {
   flex: none;
   align-self: start;
   background: var(--void);
+  border-radius: var(--round-s);
 }
 
 .hands > div {
-  width: 14.5rem;
+  width: 232px;
 }
 
 .hands h2 {
-  font-size: 1.05rem;
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: var(--size-m);
+  line-height: 20px;
 }
 
 .hands p,
 .hands li {
-  font-size: 0.9rem;
-  line-height: 1.3;
-  color: var(--dim);
+  font-size: var(--size-s);
+  line-height: 18px;
+  color: var(--text-2);
 }
 
 .hands ul {
-  margin: 0.3rem 0 0.4rem;
+  margin: 4px 0 8px;
 }
 
 .hands progress {
   width: 100%;
-  height: 0.4rem;
-  accent-color: var(--amber);
+  height: 6px;
+  accent-color: var(--text);
 }
 
 .hands button {
-  padding: 0.1rem 0.5rem;
-  font-size: 0.9rem;
+  height: 28px;
+  padding: 0 8px;
+  font-size: var(--size-s);
 }
 
-.hands-message {
-  position: absolute;
-  bottom: 4.5rem;
-  left: 1.5rem;
-  max-width: 24rem;
-  padding: 0.5rem 0.9rem;
-  background: var(--glass);
-  border: 1px solid var(--edge);
+.by-hand {
+  font-size: var(--size-s);
+  color: var(--text-2);
 }
 
 /* As wide as the panels above it, to leave the rest to the scene. Help lists the gestures. */
 @media (width < 75rem) {
   .hands,
   .hands-message {
-    width: 17rem;
+    width: var(--side);
   }
 
   .hands {
-    gap: 0.75rem;
+    gap: 12px;
   }
 
   .hands canvas {
-    width: 6rem;
-    height: 4.5rem;
+    width: 96px;
+    height: 72px;
   }
 
   .hands > div {
@@ -528,7 +766,7 @@ footer div {
   /* Room for the longest texts, so the panels above stay put while the hands move. */
   .hands h2 {
     display: -webkit-box;
-    height: 3.9em;
+    height: 60px;
     overflow: hidden;
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
@@ -536,10 +774,17 @@ footer div {
   }
 
   .hands h2 + p {
-    min-height: 2.6em;
+    min-height: 36px;
   }
 
   .hands ul {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  select {
+    transition: none;
   }
 }

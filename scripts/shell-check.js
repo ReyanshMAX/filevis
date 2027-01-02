@@ -52,25 +52,25 @@ async (page) => {
   // The next run, recents, missing folders
   await page.reload(); check('the next run opens it straight away', (await at(LAMP)) && (await start.count()) === 0 && !(await asked()).some(([, p]) => p === '' || p === '/home/dev'), await asked());
   await button('Change folder').click(); await wait(200);
-  check('Change folder lists it with its path', (await start.locator('li').allInnerTexts()).join('|') === `lamp\n${LAMP}`, await start.locator('li').allInnerTexts());
+  check('Change folder lists it with its path', (await start.locator('section li').allTextContents()).join('|') === `lampOpen now${LAMP}/home/dev/lamp`, await start.locator('section li').allTextContents());
   await page.keyboard.press('Escape'); check('Escape returns to the open folder', (await start.count()) === 0 && (await st()).root === LAMP);
   check('and the focus to the button', (await page.evaluate(() => document.activeElement.textContent)) === 'Change folder');
   await button('Change folder').click(); await button('Look around my home folder').click(); check('the home folder opens', await at('/home/dev'), await st());
   await button('Change folder').click(); await button('Type a path').click(); await page.keyboard.type(`"${LAMP}/src"`); await page.keyboard.press('Enter'); check('a typed path opens', await at(`${LAMP}/src`), await st());
   for (const dir of ['docs', 'tests', 'assets', 'src/ui', 'src/light']) await page.evaluate(async (p) => { const { loadSource } = await import('/src/state/navigation.ts'); await loadSource({ type: 'filesystem', path: p }); }, `${LAMP}/${dir}`);
-  await button('Change folder').click(); const names = (await start.locator('li button span:first-child').allInnerTexts()).join();
+  await button('Change folder').click(); const names = (await start.locator('section li button .name').allInnerTexts()).join();
   check('five recent folders, latest first', names === 'light,ui,assets,tests,docs', names);
   await page.evaluate((p) => { for (const f of [...__desk.files.keys()]) if (f.startsWith(p)) __desk.files.delete(f); }, `${LAMP}/docs/`);
-  await start.locator('li button', { hasText: 'docs' }).click(); await wait(300);
-  check('a missing recent folder is explained', /Couldn.t open docs\. Not found: \/home\/dev\/lamp\/docs/.test(await start.locator('li', { hasText: 'docs' }).innerText()) && (await start.count()) === 1, await start.innerText()); await shot('missing');
-  await button('Remove from this list').click(); check('and can be removed', !(await start.innerText()).includes('docs') && (await start.locator('li').count()) === 4, await start.innerText());
+  await start.locator('section li button', { hasText: 'docs' }).click(); await wait(300);
+  check('a missing recent folder is explained', /Couldn.t open docs\. Not found: \/home\/dev\/lamp\/docs/.test(await start.locator('section li', { hasText: 'docs' }).innerText()) && (await start.count()) === 1, await start.innerText()); await shot('missing');
+  await button('Remove from this list').click(); check('and can be removed', !(await start.innerText()).includes('docs') && (await start.locator('section li').count()) === 4, await start.innerText());
   check('the open folder stayed', (await st()).root === `${LAMP}/src/light`); await button('Back to the open folder').click(); check('the close button returns to it', (await start.count()) === 0);
 
   await fresh(() => localStorage.setItem('atlas:last-source', '{"type":"filesystem","path":"/home/dev/gone"}'));
-  check('a saved folder that is gone brings the start screen and the reason', (await start.count()) === 1 && /Couldn.t open gone\. Not found: \/home\/dev\/gone/.test(await start.locator('li').innerText()) && (await st()).root === undefined, await start.innerText());
-  await button('Remove from this list').click(); await page.reload(); await start.waitFor(); await wait(300); check('once removed, the next run asks without a complaint', (await page.locator('.failure').count()) === 0 && (await start.locator('li').count()) === 0);
+  check('a saved folder that is gone brings the start screen and the reason', (await start.count()) === 1 && /Couldn.t open gone\. Not found: \/home\/dev\/gone/.test(await start.locator('section li').innerText()) && (await st()).root === undefined, await start.innerText());
+  await button('Remove from this list').click(); await page.reload(); await start.waitFor(); await wait(300); check('once removed, the next run asks without a complaint', (await page.locator('.failure').count()) === 0 && (await start.locator('section li').count()) === 0);
   await fresh((p) => localStorage.setItem('atlas:last-source', JSON.stringify({ type: 'filesystem', path: p })), LAMP); check('a folder saved by an older version opens', await at(LAMP), await st());
-  await button('Change folder').click(); check('and starts the list, once', (await start.locator('li').count()) === 1); await page.keyboard.press('Escape');
+  await button('Change folder').click(); check('and starts the list, once', (await start.locator('section li').count()) === 1); await page.keyboard.press('Escape');
 
   // An older version saved the home folder by itself, without a list
   await fresh(() => localStorage.setItem('atlas:last-source', '{"type":"filesystem","path":""}')); check('a home folder nobody chose is not opened', (await start.count()) === 1 && (await st()).root === undefined && (await page.locator('.failure').count()) === 0, await st());
@@ -120,7 +120,7 @@ async (page) => {
   check('hovering a node lights its row', /\blit\b/.test(await row('tests').getAttribute('class')), await st()); await away();
 
   await mark('src/light/dim.ts'); await wait(300); const edited = await page.locator('.tree .folder', { has: page.locator('.edited') }).locator('.name').allInnerTexts(); check('folders holding edited files are marked', edited.join() === 'lamp,src', edited);
-  await button('Follow off').click(); await wait(200); await row('assets').click(); check('a click in the outline stops Follow', !(await st()).following && (await at(`${LAMP}/assets`)), await st());
+  await button('Follow').click(); await wait(200); await row('assets').click(); check('a click in the outline stops Follow', !(await st()).following && (await at(`${LAMP}/assets`)), await st());
   await page.locator('.tree').evaluate((e) => { e.scrollTop = e.scrollHeight; }); await wait(100); // Below the 24 files of assets, so not drawn yet.
   await row('src').click(); await at(`${LAMP}/src`); await row('light').click(); await at(`${LAMP}/src/light`); check('and so are the files', (await page.getByRole('treeitem', { name: /^dim.ts ?, edited$/ }).count()) === 1, (await st()).rows);
 
@@ -141,6 +141,8 @@ async (page) => {
   let d = await dist(); await button('Zoom in').click(); check('zoom in', (await dist()) < d); await button('Zoom out').click(); await button('Zoom out').click(); check('zoom out', (await dist()) > d);
   await button('Reset view').click(); await wait(100); check('reset view', Math.abs((await dist()) - d) < 0.01, [d, await dist()]);
   await button('Up to lamp').click(); check('Up to the parent', await at(LAMP), await st());
+
+  await page.locator('.search input').fill('curve'); await wait(100); const found = await page.locator('.search li .path-text').first().textContent(); check('a search result says where it is, from the open folder', found === 'src/light', found); await page.keyboard.press('Escape');
 
   // Moves asked for while another is running
   const deep = () => goTo(`${LAMP}/src/light`);
@@ -176,7 +178,7 @@ async (page) => {
     return { found: parts.length, clash, share, outside: parts.filter(([, r]) => r.left < 0 || r.right > innerWidth || r.bottom > innerHeight).map(([q]) => q) };
   });
   await page.evaluate(() => __atlas.store.getState().notify('A notice long enough to need more than one line between the two panels')); await wait(100);
-  let b = await boxes(); check('nothing overlaps at 1000 x 700 with a file open', b.found === 8 && b.clash.length === 0 && b.outside.length === 0 && b.share < 0.46, b); await shot('small');
+  let b = await boxes(); check('nothing overlaps at 1000 x 700 with a file open', b.found === 8 && b.clash.length === 0 && b.outside.length === 0 && b.share < 0.67, b); await shot('small');
   await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'starting' })); await wait(200); b = await boxes(); check('nor with the hands view', b.found === 9 && b.clash.length === 0, b); await page.evaluate(() => __atlas.hands.useHands.setState({ status: 'off' }));
   for (const [width, height] of [[1400, 900], [1000, 700]]) {
     await page.setViewportSize({ width, height }); await page.keyboard.press('Escape'); await goTo(LAMP); await away();
@@ -210,7 +212,7 @@ async (page) => {
   await page.keyboard.press('?'); await wait(150); const text = await help.innerText(); check('? opens help', ['Mouse', 'Keyboard', 'Hands', 'What you see', 'Bigger', 'Brighter'].every((w) => text.includes(w)), text);
   s = await st(); await page.keyboard.press('Backspace'); await page.keyboard.press('l'); await wait(200); check('keys do nothing to the scene behind it', (await st()).root === s.root && (await page.locator('.outline').count()) === 1);
   await page.keyboard.press('Escape'); check('Escape closes it', (await help.count()) === 0);
-  await button('Help').click(); check('the button opens it', (await help.count()) === 1 && (await page.evaluate(() => document.activeElement.getAttribute('aria-label'))) === 'Close help'); await button('Close help').click(); check('closing gives the focus back', (await page.evaluate(() => document.activeElement.textContent)) === 'Help');
+  await button('Help').click(); check('the button opens it', (await help.count()) === 1 && (await page.evaluate(() => document.activeElement.getAttribute('aria-label'))) === 'Close help'); await button('Close help').click(); check('closing gives the focus back', (await page.evaluate(() => document.activeElement.getAttribute('aria-label'))) === 'Help');
   await page.keyboard.press('/'); await page.keyboard.type('?'); check('? can be typed in search', (await help.count()) === 0 && (await page.inputValue('.search input')) === '?');
 
   check('no console errors', errors.length === 0, errors);

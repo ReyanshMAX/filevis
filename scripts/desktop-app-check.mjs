@@ -42,10 +42,11 @@ const UI = {
   showOutline: /^Show outline/,
   edits: '.activity li button',
   editsTotal: '.activity .total',
-  /** "+12" and "−3", in a row and in the total. */
+  /** "+12" and "−3", in a row and in the total. Either is left out when it is 0. */
+  count: '.line-count',
   added: '.plus',
   removed: '.minus',
-  reviewButton: /^Review changes/,
+  reviewButton: /^Review \d+ files?$/,
   nextButton: /^Next/,
   previousButton: /^Previous/,
   panel: '.detail',
@@ -60,8 +61,8 @@ const UI = {
   /** Said below a diff in a repository that was made or cloned since. */
   noCommits: /had no commits when Atlas started watching/,
   leader: '.leader polyline',
-  liveEdits: /^Live edits on/,
-  liveEditsOff: /^Live edits off/,
+  liveEdits: /^Pause live edits/,
+  liveEditsOff: /^Resume live edits/,
   startOver: /^Start over/,
   keep: /^Keep/,
   clear: /^Clear$/,
@@ -434,27 +435,30 @@ async function openByPath(folder) {
 /** What the recap lists: { id: { added, removed } }. A count that is not shown is null. */
 const recap = () =>
   inPage(
-    (rows, added, removed) => {
-      const number = (el) => (el ? Number(el.textContent.replace(/\D/g, '')) : null);
+    (rows, count, added, removed) => {
+      // A count of 0 is left out.
+      const number = (el) => (el ? Number(el.textContent.replace(/\D/g, '')) : 0);
       const listed = {};
       for (const row of document.querySelectorAll(rows)) {
         const [plus, minus] = [row.querySelector(added), row.querySelector(removed)];
-        listed[row.title] = plus && minus && { added: number(plus), removed: number(minus) };
+        listed[row.title] = row.querySelector(count) && { added: number(plus), removed: number(minus) };
       }
       return listed;
     },
     UI.edits,
+    UI.count,
     UI.added,
     UI.removed
   );
 
-/** The total as it reads on screen, such as "8 files changed, +120 −34". */
+/** The total, such as "8 files changed, +120 −34". A count of 0 is not on screen, but is here. */
 const recapTotal = () =>
   inPage(
-    (total, ...counts) => {
+    (total, added, removed) => {
       const el = document.querySelector(total);
       const files = el?.innerText.match(/^[\d,]+ files? changed/)?.[0];
-      return [`${files},`, ...counts.map((s) => el?.querySelector(s)?.textContent)].join(' ');
+      const [plus, minus] = [added, removed].map((s) => el?.querySelector(s)?.textContent);
+      return `${files}, ${plus ?? '+0'} ${minus ?? '−0'}`;
     },
     UI.editsTotal,
     UI.added,

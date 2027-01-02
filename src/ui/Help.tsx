@@ -4,6 +4,7 @@ import { isTyping } from '../input/is-typing';
 import { FILE_MANAGER } from '../state/open-externally';
 import { showHelp, useShell } from '../state/shell';
 import './help.css';
+import { Icon } from './Icon';
 import { useDialog } from './use-dialog';
 
 type Control = [input: string | string[], does: string];
@@ -73,8 +74,13 @@ export function Help() {
         <div>
           <header>
             <h2 id="help-title">Help</h2>
-            <button onClick={close} aria-label="Close help">
-              ×
+            <button
+              className="plain square"
+              title="Key: Esc"
+              aria-label="Close help"
+              onClick={close}
+            >
+              <Icon name="close" />
             </button>
           </header>
           <div className="columns">

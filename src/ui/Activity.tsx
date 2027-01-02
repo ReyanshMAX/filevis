@@ -9,11 +9,13 @@ import {
   useActivity,
 } from '../state/activity';
 import type { Outcome, RecentEdit } from '../state/activity';
-import { baseName, parentPath } from '../state/paths';
+import { baseName, parentPath, placeIn } from '../state/paths';
 import { forgetEdits, isSeen, reviewed, showFile, startReview, useReview } from '../state/review';
 import { useAtlasStore } from '../state/store';
 import { LineCount } from './Diff';
 import { countOf, sayLines } from './format';
+import { Icon } from './Icon';
+import { PathText } from './PathText';
 import { useReserve } from './use-reserve';
 import './review.css';
 
@@ -32,21 +34,24 @@ function shortAge(at: number, now: number): string {
 }
 
 const SAYS: Record<Outcome, string> = {
-  created: 'Created in',
-  edited: 'Edited in',
-  deleted: 'Deleted in',
-  same: 'Back as it was, in',
-  gone: 'Created and deleted in',
+  created: 'Created',
+  edited: 'Edited',
+  deleted: 'Deleted',
+  same: 'Back as it was',
+  gone: 'Created and deleted',
 };
+
+/** The folder opened first. Edits are watched anywhere below it. */
+const useTop = () => useAtlasStore((s) => s.breadcrumbs[0]?.root ?? s.currentRoot);
 
 /** The files edited last. */
 export function Activity() {
   const edits = useActivity((s) => s.edits);
-  const watching = useActivity((s) => s.watching);
+  const available = canWatch(useTop());
   return (
     <>
       {isReplay && edits.length > 0 && <Replay edits={edits} />}
-      {!isReplay && (watching || edits.length > 0) && <Recap edits={edits} />}
+      {!isReplay && available && <Recap edits={edits} />}
       <Announcer edits={edits} />
       <ReviewAnnouncer />
     </>
@@ -67,16 +72,21 @@ function useNow(edits: RecentEdit[]): number {
 
 function Replay({ edits }: { edits: RecentEdit[] }) {
   const now = useNow(edits);
+  const top = useTop()?.id;
   return (
     <section className="activity" aria-label="Recent edits">
-      <h2>Replay of sample edits</h2>
+      <h2 className="state">
+        <span className="dot" />
+        Replay of sample edits
+      </h2>
       <ul>
         {edits.slice(0, SHOWN).map((edit) => (
           <EditRow
             key={edit.id}
             id={edit.id}
+            place={placeIn(top, edit.id)}
             age={shortAge(edit.at, now)}
-            says={`${VERB[edit.kind]} in`}
+            says={VERB[edit.kind]}
           />
         ))}
       </ul>
@@ -87,7 +97,6 @@ function Replay({ edits }: { edits: RecentEdit[] }) {
 /** Everything that changed, with the way into the review. */
 function Recap({ edits }: { edits: RecentEdit[] }) {
   const watching = useActivity((s) => s.watching);
-  const folder = useAtlasStore((s) => (s.breadcrumbs[0]?.root ?? s.currentRoot)?.label);
   const panel = useRef<HTMLElement>(null);
   const again = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
@@ -116,8 +125,14 @@ function Recap({ edits }: { edits: RecentEdit[] }) {
         cancel();
       }}
     >
+      <WatchState />
+      {!watching && (
+        <p className="note">
+          {edits.length > 0 ? 'New edits are not listed until you resume' : 'Edits are not listed'}
+        </p>
+      )}
       {edits.length === 0 ? (
-        <p className="waiting">Watching {folder}. Files that change will appear here.</p>
+        watching && <p className="note">Files that change will appear here</p>
       ) : (
         <>
           <header>
@@ -125,7 +140,7 @@ function Recap({ edits }: { edits: RecentEdit[] }) {
             {canClear && (
               <button
                 ref={again}
-                className="quiet"
+                className="again"
                 title="Clear this list, for example before the next task"
                 aria-expanded={asking}
                 onClick={() => setAsking(!asking)}
@@ -134,9 +149,6 @@ function Recap({ edits }: { edits: RecentEdit[] }) {
               </button>
             )}
           </header>
-          {!watching && (
-            <p className="note">Paused. Turn Live edits on to list new changes here.</p>
-          )}
           {asking ? (
             <ClearQuestion
               count={edits.length}
@@ -154,6 +166,42 @@ function Recap({ edits }: { edits: RecentEdit[] }) {
         </>
       )}
     </section>
+  );
+}
+
+/** Whether edits are being watched, and the two switches that go with it. */
+function WatchState() {
+  const watching = useActivity((s) => s.watching);
+  const folder = useTop()?.label;
+  return (
+    <div className="state">
+      <span className={watching ? 'dot' : 'dot off'} />
+      <p>{watching ? `Watching ${folder}` : 'Paused'}</p>
+      {watching && <FollowButton />}
+      <button
+        className="plain square"
+        title={watching ? 'Pause live edits' : 'Resume live edits'}
+        aria-label={watching ? 'Pause live edits' : 'Resume live edits'}
+        onClick={() => setWatching(!watching)}
+      >
+        <Icon name={watching ? 'pause' : 'play'} />
+      </button>
+    </div>
+  );
+}
+
+function FollowButton() {
+  const following = useActivity((s) => s.following);
+  return (
+    <button
+      className="plain"
+      title={following ? 'Stop moving to each edit' : 'Move the view to each edit'}
+      aria-pressed={following}
+      onClick={() => setFollowing(!following)}
+    >
+      <Icon name="follow" />
+      Follow
+    </button>
   );
 }
 
@@ -175,7 +223,7 @@ function Total({ edits }: { edits: RecentEdit[] }) {
       <h2 className="total">
         {changed.length === 0
           ? 'No files changed'
-          : `${countOf(changed.length, 'file')} changed${counted ? ', ' : ''}`}
+          : `${countOf(changed.length, 'file')} changed${counted ? ' ' : ''}`}
         {counted && <LineCount {...total} />}
       </h2>
       {seen > edits.length && (
@@ -225,10 +273,18 @@ function ReviewButton({ edits }: { edits: RecentEdit[] }) {
   const left = changed.filter((e) => !isSeen(seen, e)).length;
 
   if (files.length === 0 && changed.length === 0) return null;
-  if (files.length === 0 && left === 0) return <p className="note">Everything is reviewed.</p>;
+  if (files.length === 0 && left === 0) {
+    return (
+      <p className="note done">
+        <Icon name="check" />
+        Everything is reviewed
+      </p>
+    );
+  }
   return (
     <p className="review">
       <button
+        className="primary"
         title={
           files.length > 0
             ? 'Go on from the file you were at'
@@ -240,7 +296,7 @@ function ReviewButton({ edits }: { edits: RecentEdit[] }) {
           ? `Continue review, ${index + 1} of ${files.length}`
           : left < changed.length
             ? `Review ${left} more`
-            : 'Review changes'}
+            : `Review ${countOf(left, 'file')}`}
       </button>
     </p>
   );
@@ -248,6 +304,7 @@ function ReviewButton({ edits }: { edits: RecentEdit[] }) {
 
 function EditList({ edits }: { edits: RecentEdit[] }) {
   const now = useNow(edits);
+  const top = useTop()?.id;
   const counts = useActivity((s) => s.counts);
   const underReview = useReview(reviewed);
   const inReview = useReview((s) => s.open);
@@ -271,6 +328,7 @@ function EditList({ edits }: { edits: RecentEdit[] }) {
           <EditRow
             key={edit.id}
             id={edit.id}
+            place={placeIn(top, edit.id)}
             age={shortAge(edit.at, now)}
             says={SAYS[outcomeOf(edit, count)]}
             added={hasChanged ? count?.added : undefined}
@@ -287,8 +345,10 @@ function EditList({ edits }: { edits: RecentEdit[] }) {
 
 interface EditRowProps {
   id: string;
+  /** Its folder, seen from the opened one. */
+  place: string;
   age: string;
-  /** What happened to it, up to the name of its folder. */
+  /** What happened to it. */
   says: string;
   added?: number;
   removed?: number;
@@ -302,6 +362,7 @@ interface EditRowProps {
 /** Plain props only, so the clock redraws just the rows whose age reads differently. */
 const EditRow = memo(function EditRow({
   id,
+  place,
   age,
   says,
   added,
@@ -319,22 +380,24 @@ const EditRow = memo(function EditRow({
   return (
     <li ref={row} className={unchanged ? 'unchanged' : undefined}>
       <button onClick={() => showFile(id)} title={id} aria-current={current || undefined}>
-        <span>{baseName(id)}</span>
+        <span className="name">{baseName(id)}</span>
+        {added !== undefined && removed !== undefined && (
+          <LineCount added={added} removed={removed} />
+        )}
+        <span className="what">
+          {/* Most files are edited ones. Only the others need the word. */}
+          <span className={says === 'Edited' ? 'unseen' : undefined}>{says} in </span>
+          <PathText path={place} />
+        </span>
         <span className="age">
           {seen && (
             <>
-              <span aria-hidden="true">✓ </span>
+              <Icon name="check" />
               <span className="unseen">Reviewed. </span>
             </>
           )}
           {age}
         </span>
-        <span className="what">
-          {says} {baseName(parentPath(id))}
-        </span>
-        {added !== undefined && removed !== undefined && (
-          <LineCount added={added} removed={removed} />
-        )}
       </button>
     </li>
   );
@@ -417,29 +480,19 @@ function ReviewAnnouncer() {
   );
 }
 
-/** Footer switches: live edits, and Follow while they are on. */
-export function LiveToggles() {
+/** The sample project has no changes panel before its replay, so its switches are in the bar. */
+export function ReplayButtons() {
   const watching = useActivity((s) => s.watching);
-  const following = useActivity((s) => s.following);
-  const available = useAtlasStore((s) => canWatch(s.breadcrumbs[0]?.root ?? s.currentRoot));
-  if (!available) return null;
+  const available = canWatch(useTop());
+  if (!isReplay || !available) return null;
 
   return (
     <>
-      {watching && (
-        <button aria-pressed={following} onClick={() => setFollowing(!following)}>
-          Follow {following ? 'on' : 'off'}
-        </button>
-      )}
-      {isReplay ? (
-        <button className="replay" onClick={() => setWatching(!watching)}>
-          {watching ? 'Stop the replay' : 'Replay sample edits'}
-        </button>
-      ) : (
-        <button aria-pressed={watching} onClick={() => setWatching(!watching)}>
-          Live edits {watching ? 'on' : 'off'}
-        </button>
-      )}
+      {watching && <FollowButton />}
+      <button className="plain" onClick={() => setWatching(!watching)}>
+        <Icon name={watching ? 'pause' : 'play'} />
+        {watching ? 'Stop the replay' : 'Replay sample edits'}
+      </button>
     </>
   );
 }

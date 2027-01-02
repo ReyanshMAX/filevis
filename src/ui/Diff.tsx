@@ -9,13 +9,14 @@ const NAME = { same: '', added: 'Added', removed: 'Removed' };
 /** Git's own name for a folder without files. Stands for a repo that was not there or empty. */
 const EMPTY_TREE = '4b825dc';
 
-/** "+12 −3" */
+/** "+12 −3", or only the one that is not 0. */
 export function LineCount({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="line-count">
       <span aria-hidden="true">
-        <b className="plus">+{added.toLocaleString('en')}</b>{' '}
-        <b className="minus">−{removed.toLocaleString('en')}</b>
+        {added > 0 && <b className="plus">+{added.toLocaleString('en')}</b>}
+        {added > 0 && removed > 0 && ' '}
+        {removed > 0 && <b className="minus">−{removed.toLocaleString('en')}</b>}
       </span>
       <span className="unseen">{sayLines(added, removed)}</span>
     </span>

@@ -58,7 +58,7 @@ async (page) => {
   s = await st(); check('replay starts with Follow on', s.watching && s.following, s);
   check('marker reaches the first edited file', await until((id) => __atlas.marker.arrived && __atlas.marker.nodeId === id, `${ROOT}/helios.yaml`), await st());
   s = await st(); check('marker circles close to it', s.away > 0.3 && s.away < 1.6, s.away);
-  check('panel says it is a replay', /^Replay of sample edits/.test(s.panel) && /helios\.yaml/.test(s.panel) && /Edited in atlas-sample/.test(s.panel), s.panel);
+  check('panel says it is a replay', /^Replay of sample edits/.test(s.panel) && /helios\.yaml/.test(s.panel) && /Edited in\s+atlas-sample/.test(s.panel), s.panel);
   check('edited file glows', (await page.evaluate((id) => __atlas.glowOf(id, Date.now()), `${ROOT}/helios.yaml`)) > 0.8);
 
   check('Follow opens the folder of the next edit', await until((r) => __atlas.store.getState().currentRoot.id === r, `${ROOT}/tools`), (await st()).root);
@@ -99,7 +99,7 @@ async (page) => {
   await wait(3300); check('no edits arrive after stopping', (await st()).edits === 0);
 
   const full = await st();
-  await button('Replay sample edits').click(); await button('Follow on').click();
+  await button('Replay sample edits').click(); await button('Follow').click();
   check('a deleted file disappears', await until((id) => !__atlas.store.getState().currentNodes.some((n) => n.id === id), NEW_FILE), (await st()).nodes);
   await wait(200); s = await st();
   check('nothing else moved when it went', s.nodes.length === full.nodes.length - 1 && !s.places[NEW_FILE] && still(moved(full, s)), moved(full, s));

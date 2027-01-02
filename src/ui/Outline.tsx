@@ -11,13 +11,14 @@ import { useAtlasStore } from '../state/store';
 import type { Level } from '../state/store';
 import { isContainer } from '../state/types';
 import type { Node } from '../state/types';
+import { Icon } from './Icon';
 import './outline.css';
 
 const SAVED_KEY = 'atlas:outline';
 /** Narrower than this, it starts hidden and leaves the room to the scene. */
 const WIDE_PX = 1200;
 /** Same as --row in outline.css. */
-const ROW_PX = 26;
+const ROW_PX = 28;
 /** Rows kept ready above and below the ones in sight. */
 const SPARE = 6;
 /** Room between the panel and the scene. */
@@ -106,8 +107,15 @@ export function Outline() {
   if (!useful) return null;
   return (
     <div ref={panel} className={isOpen ? 'outline' : 'outline-hidden'}>
-      <button ref={toggle} title="Key: L" aria-expanded={shown} onClick={() => show(!shown)}>
-        {shown ? 'Hide outline' : 'Show outline'}
+      <button
+        ref={toggle}
+        title={shown ? 'Hide the outline. Key: L' : 'Key: L'}
+        aria-label={shown ? 'Hide outline' : undefined}
+        aria-expanded={shown}
+        onClick={() => show(!shown)}
+      >
+        {shown ? 'Outline' : 'Show outline'}
+        <Icon name={shown ? 'hide' : 'show'} />
       </button>
       {isOpen && <Tree />}
     </div>
@@ -369,8 +377,9 @@ function TreeRow({ row, index, open, lit, selected, active, edited }: TreeRowPro
       aria-selected={selected ?? false}
       aria-current={open ? 'location' : undefined}
       title={node.label}
-      style={{ top: index * ROW_PX, paddingLeft: `${0.75 + Math.min(depth, 9) * 0.8}rem` }}
+      style={{ top: index * ROW_PX, paddingLeft: 12 + Math.min(depth, 9) * 12 }}
     >
+      <span className={folder ? 'mark folder' : 'mark'} />
       <span className="name">{node.label}</span>
       {edited && (
         <span className="edited">
