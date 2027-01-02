@@ -69,29 +69,29 @@ async (page) => {
 
   // The recap.
   await load();
-  check('before the first edit it says that it is watching', (await text('.activity')) === 'Watching lamp. Files that change will appear here.' && (await page.locator('.activity li, .activity button').count()) === 0, await text('.activity'));
+  check('before the first edit it says that it is watching', (await text('.activity')) === 'Watching lamp Follow Files that change will appear here' && (await page.locator('.activity li, .activity .review, .activity .again').count()) === 0, await text('.activity'));
   await page.evaluate(() => { __diff('src/light/dim.ts', 12, 3); __diff('src/ui/panel.ts', 100, 30); __diff('src/ui/button.ts', 0, 1); __diff('src/light/glow.ts', 8, 0); __diff('src/settings.ts', 1, 1); });
   for (const [path, kind] of [['src/light/dim.ts'], ['src/ui/panel.ts'], ['src/ui/button.ts', 'removed'], ['src/light/glow.ts', 'created'], ['src/settings.ts'], ['assets/icon-1.svg'], ['scratch.txt', 'created']]) await edit(path, kind);
-  check('the total counts files and lines', await until(() => /7 files changed, \+121 −35/.test(document.querySelector('.activity .total')?.innerText.replace(/\s+/g, ' '))), await text('.activity .total'));
-  check('a row has its own count, also for screen readers', /^dim\.ts .* Edited in light \+12 −3/.test((await row('dim.ts').innerText()).replace(/\s+/g, ' ')) && /12 lines added, 3 removed/.test(await row('dim.ts').textContent()), await row('dim.ts').innerText());
-  check('created and deleted files say so', /Created in light/.test(await row('glow.ts').innerText()) && /Deleted in ui/.test(await row('button.ts').innerText()));
-  check('a file without a diff shows as edited, without a count', /Edited in assets\s*$/.test(await row('icon-1.svg').innerText()), await row('icon-1.svg').innerText());
+  check('the total counts files and lines', await until(() => /7 files changed \+121 −35/.test(document.querySelector('.activity .total')?.innerText.replace(/\s+/g, ' '))), await text('.activity .total'));
+  check('a row has its own count, also for screen readers', /^dim\.ts \+12 −3 .*Edited in src\/light/.test((await row('dim.ts').innerText()).replace(/\s+/g, ' ')) && /12 lines added, 3 removed/.test(await row('dim.ts').textContent()), await row('dim.ts').innerText());
+  check('created and deleted files say so', /Created in\s+src\/light/.test(await row('glow.ts').innerText()) && /Deleted in\s+src\/ui/.test(await row('button.ts').innerText()));
+  check('a file without a diff shows as edited, without a count', /Edited in\s+assets/.test(await row('icon-1.svg').innerText()) && (await row('icon-1.svg').locator('.line-count').count()) === 0, await row('icon-1.svg').innerText());
   await page.evaluate(() => __diff('src/settings.ts', 0, 0));
   await edit('src/settings.ts'); await edit('scratch.txt', 'removed');
-  check('files put back or created and deleted again no longer count', await until(() => /5 files changed, \+120 −34/.test(document.querySelector('.activity .total').innerText.replace(/\s+/g, ' '))), await text('.activity .total'));
-  check('and the list says what happened to them', /Back as it was, in src/.test(await row('settings.ts').innerText()) && /Created and deleted in lamp/.test(await row('scratch.txt').innerText()), [await row('settings.ts').innerText(), await row('scratch.txt').innerText()]);
+  check('files put back or created and deleted again no longer count', await until(() => /5 files changed \+120 −34/.test(document.querySelector('.activity .total').innerText.replace(/\s+/g, ' '))), await text('.activity .total'));
+  check('and the list says what happened to them', /Back as it was in\s+src/.test(await row('settings.ts').innerText()) && /Created and deleted in\s+lamp/.test(await row('scratch.txt').innerText()), [await row('settings.ts').innerText(), await row('scratch.txt').innerText()]);
   check('the short announcement is there', /changed, last/.test(await page.locator('p.unseen[role=status]').first().innerText()));
 
   // Counting: rarely, one question at a time, old answers never last.
   await page.evaluate(() => { __hold.diff_counts = 700; __most = {}; __times = {}; });
   for (let i = 1; i <= 40; i++) { await page.evaluate((i) => __diff('src/light/dim.ts', i, 0), i); await edit('src/light/dim.ts'); await wait(50); }
-  check('the last count wins', await until(() => /\+40 −0/.test([...document.querySelectorAll('.activity li')].find((l) => /dim\.ts/.test(l.innerText)).innerText)), await row('dim.ts').innerText());
+  check('the last count wins', await until(() => /\+40\s/.test([...document.querySelectorAll('.activity li')].find((l) => /dim\.ts/.test(l.innerText)).innerText)), await row('dim.ts').innerText());
   let asked = await page.evaluate(() => ({ most: __most.diff_counts, calls: __times.diff_counts.length, gap: Math.min(...__times.diff_counts.slice(1).map((t, i) => t - __times.diff_counts[i])) }));
   check('one question at a time, at least a second apart', asked.most === 1 && asked.calls <= 5 && asked.gap > 1500, asked);
   await wait(2000); check('and none once all is counted', (await page.evaluate(() => __times.diff_counts.length)) === asked.calls);
   await page.evaluate(() => { __hold = {}; __fail.diff_counts = 'Unknown command: diff_counts'; });
   await edit('docs/wiring.md'); await wait(800);
-  check('without counts, files still show as edited', /Edited in docs\s*$/.test(await row('wiring.md').innerText()) && /6 files changed/.test(await text('.activity .total')), await text('.activity'));
+  check('without counts, files still show as edited', /Edited in\s+docs/.test(await row('wiring.md').innerText()) && (await row('wiring.md').locator('.line-count').count()) === 0 && /6 files changed/.test(await text('.activity .total')), await text('.activity'));
   await page.evaluate(() => { __fail = {}; });
 
   // The panel.
@@ -175,8 +175,8 @@ async (page) => {
   await page.evaluate(() => { for (const [p, a, r] of [['src/ui/panel.ts', 5, 1], ['src/light/dim.ts', 12, 3], ['src/main.ts', 1, 1], ['README.md', 2, 0], ['src/ui/button.ts', 0, 1], ['tests/dim.test.ts', 4, 0], ['docs/parts.md', 0, 0]]) __diff(p, a, r); });
   for (const [path, kind] of [['src/ui/panel.ts'], ['tests/dim.test.ts'], ['src/light/dim.ts'], ['README.md'], ['src/ui/button.ts', 'removed'], ['src/main.ts'], ['docs/parts.md']]) await edit(path, kind);
   await until(() => /6 files changed/.test(document.querySelector('.activity .total')?.innerText));
-  await button('Follow off').click(); await wait(300);
-  await button('Review changes').click();
+  await button('Follow').click(); await wait(300);
+  await button('Review 6 files').click();
   const ORDER = ['README.md', 'src/main.ts', 'src/light/dim.ts', 'src/ui/button.ts', 'src/ui/panel.ts', 'tests/dim.test.ts'].map((p) => `${ROOT}/${p}`);
   s = await st(); check('a review starts at the first file and turns Follow off', s.position === '1 of 6' && s.panel === 'README.md' && !s.following, s);
   check('it goes folder by folder, without files that ended up unchanged', JSON.stringify(s.files) === JSON.stringify(ORDER), s.files);
@@ -215,7 +215,7 @@ async (page) => {
   for (const [width, height] of [[1000, 700], [1400, 900]]) {
     await page.setViewportSize({ width, height }); await page.keyboard.press('p'); await wait(900);
     const fit = await page.evaluate(() => { const d = document.querySelector('.detail').getBoundingClientRect(); const a = document.querySelector('.activity').getBoundingClientRect(); const c = document.querySelector('.changes').getBoundingClientRect(); const f = document.querySelector('footer div').getBoundingClientRect(); const ul = document.querySelector('.activity ul'); return { free: d.left - a.right, below: f.top - d.bottom, code: c.height, scrolls: ul.scrollHeight > ul.clientHeight, list: a.height / innerHeight, fits: document.querySelector('.detail').scrollHeight <= document.querySelector('.detail').clientHeight + 1 }; });
-    check(`the panels leave room for the scene at ${width} x ${height}`, fit.free >= 290 && fit.below > 0 && fit.fits && fit.list <= 0.46, fit);
+    check(`the panels leave room for the scene at ${width} x ${height}`, fit.free >= 290 && fit.below > 0 && fit.fits && fit.list <= 0.67, fit);
     await page.screenshot({ path: `.playwright-mcp/review-${width}.png` });
     await page.keyboard.press('n'); await wait(900);
   }
@@ -226,7 +226,7 @@ async (page) => {
   s = await st(); closes('so does opening a file that is not in it', s.panel === 'parts.md');
   await page.locator('.review button').click(); await page.keyboard.press('p'); await page.keyboard.press('p'); await page.keyboard.press('Escape'); await wait(1500);
   s = await st(); closes('closing in the middle of a move stays closed', s.panel === null && s.detail === null);
-  await page.locator('.review button').click(); await landed('src/light/dim.ts'); await button('Follow off').click(); await wait(200); s = await st(); closes('turning Follow on closes the review', s.following && s.panel === null); await button('Follow on').click();
+  await page.locator('.review button').click(); await landed('src/light/dim.ts'); await button('Follow').click(); await wait(200); s = await st(); closes('turning Follow on closes the review', s.following && s.panel === null); await button('Follow').click();
 
   // A long session.
   await page.evaluate(() => { for (let i = 0; i < 230; i++) __desk.edit(`many/file-${i}.txt`, 'created', 'x\n'); });
@@ -238,13 +238,13 @@ async (page) => {
   await page.evaluate(() => { __hold.diff_counts = 1500; __desk.edit('README.md', 'created'); }); await until(() => __open.diff_counts === 1);
   await page.evaluate(async () => { const { loadSource } = await import('/src/state/navigation.ts'); await loadSource({ type: 'filesystem', path: '/home/dev/notes' }); }); await wait(1800);
   s = await st(); const left = await page.evaluate(() => ({ counts: __atlas.activity.useActivity.getState().counts.size, seen: __atlas.activity.useActivity.getState().seen, spoken: [...document.querySelectorAll('p.unseen[role=status]')].map((p) => p.innerText).join('') }));
-  check('another folder starts with nothing', s.edits === 0 && s.files.length === 0 && s.panel === null && (await page.locator('.activity li').count()) === 0 && /^Watching notes\./.test(await text('.activity')) && left.counts === 0 && left.seen === 0 && left.spoken === '', [s, left]);
+  check('another folder starts with nothing', s.edits === 0 && s.files.length === 0 && s.panel === null && (await page.locator('.activity li').count()) === 0 && /^Watching notes/.test(await text('.activity')) && left.counts === 0 && left.seen === 0 && left.spoken === '', [s, left]);
 
   // The demo has no changes to show.
   const elsewhere = await page.context().browser().newContext(); const demo = await elsewhere.newPage(); listen(demo);
   await demo.goto(page.url()); await demo.waitForFunction(() => window.__atlas?.store.getState().phase === 'idle' && window.__atlas.store.getState().currentRoot);
   await demo.waitForTimeout(1500); await demo.getByRole('button', { name: 'Replay sample edits' }).click(); await demo.locator('.activity li button').first().click(); await demo.locator('.preview pre').waitFor();
-  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity header, .activity .review, .activity .quiet, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
+  check('the demo has no views, totals or review', (await demo.locator('[role=tab], .changes, .activity .total, .activity header, .activity .review, .activity .again, .line-count').count()) === 0 && /^Replay of sample edits/.test(await demo.locator('.activity').innerText()) && Math.round((await demo.locator('.detail').boundingBox()).width) === 352, await demo.locator('.detail').innerText());
   await elsewhere.close();
 
   check('no console errors', errors.length === 0, errors);

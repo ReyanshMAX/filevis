@@ -23,3 +23,13 @@ export function isInside(id: string, folder: string): boolean {
   if (id.length <= folder.length || !id.startsWith(folder)) return false;
   return /[/\\]$/.test(folder) || /[/\\]/.test(id[folder.length]);
 }
+
+/** The folder holding `id`, seen from the opened folder: "src/light", or the name of `top`. */
+export function placeIn(top: string | undefined, id: string): string {
+  const folder = parentPath(id);
+  if (!top || !isInside(folder, top)) return baseName(folder);
+  return folder
+    .slice(top.length)
+    .replace(/^[/\\]/, '')
+    .replace(/\\/g, '/');
+}

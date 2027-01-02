@@ -2,61 +2,65 @@
 .outline-hidden {
   display: flex;
   flex-direction: column;
-  width: 17rem;
+  width: var(--side);
   max-width: 100%;
 }
 
+/* It gives way before the changes below it do. */
 .outline {
-  flex: 0 1 auto;
-  min-height: 6rem;
-  /* Denser than --glass: names in the scene pass right behind these short lines. */
-  background: rgb(4 14 24 / 0.95);
-  border: 1px solid var(--edge);
+  flex: 0 1000 auto;
+  min-height: 120px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--round-l);
   pointer-events: auto;
 }
 
-.outline > button,
 .outline-hidden > button {
   align-self: start;
-  padding: 0.2rem 0.6rem;
+  background-color: var(--panel);
+}
+
+.outline-hidden > button:hover {
+  background-color: #1b2026;
 }
 
 .outline > button {
+  flex: none;
+  justify-content: space-between;
   width: 100%;
-  padding: 0.3rem 0.75rem;
-  color: var(--dim);
-  text-align: left;
-  background: none;
+  height: 36px;
+  color: var(--text-2);
+  background-color: transparent;
   border: 0;
-  border-bottom: 1px solid rgb(26 95 111 / 0.5);
   border-radius: 0;
 }
 
 .outline > button:hover {
-  color: var(--light);
-  background: rgb(76 223 233 / 0.12);
+  color: var(--text);
 }
 
 .outline > button:focus-visible {
-  outline-offset: -2px;
+  outline-offset: -3px;
+  border-radius: var(--round-l);
 }
 
 .outline > p {
   flex: none;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.9rem;
-  color: var(--dim);
-  border-top: 1px solid rgb(26 95 111 / 0.5);
+  padding: 8px 12px;
+  font-size: var(--size-s);
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
 }
 
 .tree {
-  --row: 26px;
+  --row: 28px;
 
   flex: 0 1 auto;
   min-height: 0;
+  margin-bottom: 4px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--edge) transparent;
 }
 
 /* The row it points at is marked instead. */
@@ -70,34 +74,16 @@
 
 .tree [role='treeitem'] {
   position: absolute;
-  left: 0;
+  left: 4px;
   display: flex;
-  gap: 0.5rem;
+  gap: 8px;
   align-items: center;
-  width: 100%;
+  width: calc(100% - 8px);
   height: var(--row);
-  padding-right: 0.75rem;
+  padding-right: 8px;
+  color: var(--text-2);
+  border-radius: var(--round-m);
   cursor: pointer;
-}
-
-/* The shapes and colours these have in the scene. */
-.tree [role='treeitem']::before {
-  content: '';
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin: 0 1px;
-}
-
-.tree .folder::before {
-  background: #2196f3;
-  border-radius: 50%;
-}
-
-.tree .file::before {
-  width: 7px;
-  height: 7px;
-  background: var(--cyan);
 }
 
 .tree .name {
@@ -108,20 +94,22 @@
 }
 
 .tree .open {
-  font-weight: 600;
-  background: rgb(33 150 243 / 0.28);
+  font-weight: 500;
+  color: var(--text);
+  background: var(--raise-1);
 }
 
 .tree .lit {
-  background: rgb(255 245 225 / 0.18);
+  color: var(--text);
+  background: var(--raise-2);
 }
 
 .tree [aria-selected='true'] {
-  color: var(--amber);
+  color: var(--selected);
 }
 
 .tree .active {
-  outline: 2px solid var(--amber);
+  outline: 2px solid var(--text);
   outline-offset: -2px;
 }
 

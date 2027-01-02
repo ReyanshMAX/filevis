@@ -15,11 +15,12 @@ import { startActivity } from './state/activity';
 import { startFollow } from './state/follow';
 import { loadInitial } from './state/navigation';
 import { useOpenKeys } from './state/open-externally';
-import { showStart } from './state/shell';
-import { Activity, LiveToggles } from './ui/Activity';
+import { showHelp, showStart } from './state/shell';
+import { Activity, ReplayButtons } from './ui/Activity';
 import { Detail } from './ui/Detail';
 import { Hands, HandsToggle } from './ui/Hands';
 import { Help } from './ui/Help';
+import { Icon } from './ui/Icon';
 import { Outline } from './ui/Outline';
 import { Path } from './ui/Path';
 import { SceneBar } from './ui/SceneBar';
@@ -45,8 +46,14 @@ function SoundToggle() {
   }, []);
 
   return (
-    <button aria-pressed={on} onClick={() => setOn((v) => !v)}>
-      Sound {on ? 'on' : 'off'}
+    <button
+      className="plain square"
+      title={`Sound is ${on ? 'on' : 'off'} (key: M)`}
+      aria-label="Sound"
+      aria-pressed={on}
+      onClick={() => setOn((v) => !v)}
+    >
+      <Icon name={on ? 'sound' : 'soundOff'} />
     </button>
   );
 }
@@ -128,7 +135,12 @@ export default function App() {
         </div>
         <div className="tools">
           <Search />
-          {tauriAdapter && <button onClick={() => showStart()}>Change folder</button>}
+          {tauriAdapter && (
+            <button onClick={() => showStart()}>
+              <Icon name="folder" />
+              Change folder
+            </button>
+          )}
         </div>
       </div>
 
@@ -139,10 +151,19 @@ export default function App() {
       <footer>
         <SceneBar />
         {!tauriAdapter && <p>This is a sample project; the desktop app opens your own folders.</p>}
-        <div>
+        <div className="bar">
+          <ReplayButtons />
           <HandsToggle />
-          <LiveToggles />
           <SoundToggle />
+          <button
+            className="plain square"
+            title="Help (key: ?)"
+            aria-label="Help"
+            aria-haspopup="dialog"
+            onClick={() => showHelp(true)}
+          >
+            <Icon name="help" />
+          </button>
         </div>
       </footer>
 

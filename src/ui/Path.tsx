@@ -2,6 +2,7 @@ import { stopFollowing } from '../state/activity';
 import { goTo } from '../state/navigation';
 import { FILE_MANAGER, isOpenable, openInApp } from '../state/open-externally';
 import { useAtlasStore } from '../state/store';
+import { Icon } from './Icon';
 
 /** Where you are: ancestors on one line, the open folder below them. */
 export function Path() {
@@ -31,7 +32,14 @@ export function Path() {
       <div className="heading">
         <h1>{root.label}</h1>
         {isOpenable(root) && (
-          <button onClick={() => void openInApp(root)}>Open in {FILE_MANAGER}</button>
+          <button
+            className="plain square"
+            title={`Open in ${FILE_MANAGER}`}
+            aria-label={`Open in ${FILE_MANAGER}`}
+            onClick={() => void openInApp(root)}
+          >
+            <Icon name="folder" />
+          </button>
         )}
       </div>
       <p>

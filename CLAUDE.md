@@ -105,6 +105,8 @@ node scripts/run-check.mjs scripts/journey.js        # also live-check.js, hands
 node scripts/desktop-app-check.mjs
 ```
 
+Without a GPU the checks render in software. Run at most three at a time, `scene-check` and `hands-check` alone, and not beside the running app: under load they time out and fail in places that have nothing to do with the change. Compare frame rates only by alternating two versions.
+
 The frontend has no unit test framework. The checks above cover it, with manual acceptance per BUILDPLAN.md phase.
 
 ---

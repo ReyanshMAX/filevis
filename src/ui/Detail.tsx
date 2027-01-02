@@ -5,7 +5,7 @@ import { useHands } from '../input/hands/tracker';
 import { isTyping } from '../input/is-typing';
 import { useActivity } from '../state/activity';
 import { FILE_MANAGER, isOpenable, openInApp, reveal } from '../state/open-externally';
-import { baseName } from '../state/paths';
+import { placeIn } from '../state/paths';
 import {
   closeFile,
   lastEdit,
@@ -21,25 +21,26 @@ import { isUnlisted, metaNumber } from '../state/types';
 import type { Node } from '../state/types';
 import { Baseline, Diff, LineCount } from './Diff';
 import { formatAge, formatBytes } from './format';
+import { Icon } from './Icon';
+import { PathText } from './PathText';
 import { useReserve } from './use-reserve';
 import './review.css';
 
 export function Detail() {
   const opened = useAtlasStore((s) => s.detailNode);
   const root = useAtlasStore((s) => s.currentRoot);
+  const top = useAtlasStore((s) => s.breadcrumbs[0]?.root ?? s.currentRoot);
   const file = useReview(reviewed);
   useEffect(watchReview, []);
 
   // In a review the panel is ahead of the scene, which is still on its way to the file.
   const node = file && opened?.id !== file ? (nodeOf(file) ?? unlistedFile(file)) : opened;
   if (!node) return null;
-  const inFolder = node.parent_id === root?.id ? root?.label : baseName(node.parent_id ?? '');
+  // A commit's id is not a path. What it comes after has a name.
+  const isPath = top?.node_type !== 'commit';
+  const place = isPath ? placeIn(top?.id, node.id) : (root?.label ?? '');
   return (
-    <Panel
-      node={node}
-      folder={node.id === root?.id ? null : (inFolder ?? null)}
-      inReview={file !== null}
-    />
+    <Panel node={node} folder={node.id === root?.id ? null : place} inReview={file !== null} />
   );
 }
 
@@ -105,6 +106,12 @@ function ReviewBar() {
 
   return (
     <div className="review-bar" role="group" aria-label="Review">
+      <span>
+        {index + 1} of {total}
+      </span>
+      <div className="progress" aria-hidden="true">
+        <div style={{ transform: `scaleX(${(index + 1) / total})` }} />
+      </div>
       {/* aria-disabled, because a disabled button would lose the focus. */}
       <button
         title="Previous file. Key: P"
@@ -115,14 +122,12 @@ function ReviewBar() {
       </button>
       <button
         ref={next}
+        className="primary"
         title={isLast ? 'Finish the review. Key: N' : 'Next file. Key: N'}
         onClick={() => stepReview(1)}
       >
         {isLast ? 'Done' : 'Next'}
       </button>
-      <span>
-        {index + 1} of {total}
-      </span>
     </div>
   );
 }
@@ -223,15 +228,20 @@ function FileDetails({ node, folder, changesFirst }: FileDetailsProps) {
     <>
       <header>
         <h2>{node.label}</h2>
-        <button onClick={closeFile} aria-label="Close details">
-          ×
+        <button
+          className="plain square"
+          title="Key: Esc"
+          aria-label="Close details"
+          onClick={closeFile}
+        >
+          <Icon name="close" />
         </button>
       </header>
       <p className="facts">
+        {folder && <span>In {folder}</span>}
         {deleted && <span>Deleted{edit && ` ${formatAge(edit.at / 1000)}`}</span>}
         {!deleted && node.node_type === 'file' && size !== null && <span>{formatBytes(size)}</span>}
         {!deleted && modified !== null && <span>Changed {formatAge(modified)}</span>}
-        {folder && <span>In {folder}</span>}
       </p>
       {isOpenable(node) && !deleted && (
         <p className="actions">
@@ -285,7 +295,7 @@ function FileDetails({ node, folder, changesFirst }: FileDetailsProps) {
         <div className="preview">{file}</div>
       )}
       <p className="id" title={node.id}>
-        {node.id}
+        <PathText path={node.id} />
       </p>
     </>
   );

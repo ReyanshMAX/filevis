@@ -17,21 +17,21 @@ npm run tauri build    # Windows installer, in src-tauri/target/release/bundle/n
 npm run dev            # browser, with the sample project, at http://localhost:1420
 ```
 
-1. The first time, Atlas asks for a folder. **Choose a project folder** opens the system's folder picker. You can also type a path, open a git repository's history, or look around your home folder. After that, Atlas opens the last folder you used. **Change folder** brings the start screen back, with up to 5 recent folders.
-2. Let your agent work in that folder. **Live edits** is on unless you turned it off.
-3. When it is done, press **Review changes**.
+1. The first time, Atlas asks for a folder. **Choose a project folder** opens the system's folder picker. You can also type a path, open a git repository's history, or look around your home folder. After that, Atlas opens the last folder you used. **Change folder** lists up to 5 recent folders, and the same ways to open another.
+2. Let your agent work in that folder. The panel at the bottom left says **Watching**, unless you paused it.
+3. When it is done, press **Review** in that panel.
 
 ## Watch
 
-A marker flies to each file as it changes, edited files glow for about 20 seconds, and new and deleted files appear and disappear in place. Folders that hold files edited in this session are marked in the outline. Turn on **Follow** and the view goes wherever the edits are. Any input from you turns it off.
+A marker flies to each file as it changes, edited files glow for about 20 seconds, and new and deleted files appear and disappear in place. Folders that hold files edited in this session are marked in the outline. Turn on **Follow** in the changes panel and the view goes wherever the edits are. Any input from you turns it off.
 
 Atlas watches the folder you opened, so it shows edits from any agent, editor or shell command. It does not know who made them. It ignores hidden files, temporary files, and folders such as `node_modules` and `target`.
 
 ## Review
 
-**Recent edits** lists the files changed since watching started, with the lines added and removed in each and in total. Deleted files stay in the list and can be opened. **Review changes** opens the first file. Previous and Next step through the rest, and the scene turns to each one. Files you have seen get a tick. Close the panel halfway and **Continue review** takes you back to where you were.
+The changes panel lists the files changed since watching started, with the lines added and removed in each and in total. Deleted files stay in the list and can be opened. **Review 5 files** opens the first one. Previous and Next step through the rest, and the scene turns to each one. Files you have seen get a tick. Close the panel halfway and **Continue review** takes you back to where you were.
 
-Turning **Live edits** off pauses the list, and turning it on again continues it. **Start over** clears it, for example before you give the agent another task.
+The pause button in the panel stops new edits from being listed, and pressing it again goes on with the same list. **Start over** clears it, for example before you give the agent another task.
 
 For a file edited in this session, the file panel opens on **Changes**: the added and removed lines with their line numbers. **File** shows the contents.
 
@@ -64,7 +64,7 @@ Atlas only shows changes. It does not edit, stage, commit or undo anything.
 | `O` | Desktop: open the selected or hovered item in its default app, or a folder in File Explorer |
 | `E` | Desktop: show it in File Explorer |
 
-The bar in the scene has buttons for going up, resetting the view, zooming and Help.
+The bar at the bottom left goes up a level, zooms and resets the view. The one at the bottom right has hands, sound and Help.
 
 Size shows how big a file is, or how many items a folder holds. Brightness shows how recently it changed.
 

@@ -414,3 +414,44 @@ passed alone.
 - Files that existed before the agent made the repository count as new.
 - At 1000 x 700 some items can sit under a panel, or stay unnamed, while both sides are open.
 - Without git there is no diff, and the panel says so only after the first edit.
+
+---
+
+## Phase 12 — Panels and bars redrawn (2027-01-01)
+
+Branch `ui-polish`. Reyansh asked for a better interface for the desktop app. The scene was left as it is.
+
+### What changed
+- One meaning per colour: blue and cyan say what a thing is, pink what the agent touched, yellow what you selected.
+  Controls are neutral, and one button at a time is solid. Sizes, radii and colours are variables in `index.css`.
+- The changes panel comes before the outline when there is little room. It has the review button, and now also Follow
+  and pause, which were in the footer. It stays while paused, so there is a way to resume.
+- The file panel has one fixed height for edited files. Previous, Next and the buttons of the bar no longer move.
+- Search results and edits show the folder from the top of the project. Long paths keep the file's name. Counts of 0
+  are left out.
+- Change folder starts with the recent folders. The first run has a picture that explains the colours.
+- Icons are Lucide paths in `ui/Icon.tsx`, without a new dependency.
+
+### Found on the way
+- The line to the file panel was written to the page on every frame, also when nothing moved, and the browser painted
+  the area around it again each time. It is now written only when it changes, and has a layer of its own. Software
+  rendering in a review: 33 to 56 fps before, 56 to 60 after.
+- At 1000 px the left column may take 296 px. With 8 more, a name in the scene is lost.
+
+### Measured
+| | |
+|---|---|
+| `shell-check` / `review-check` / `review-flow-check` | 105 / 67 / 40, all pass |
+| `journey` / `demo-check` / `scene-check` | 24 / 9 / 39, all pass |
+| `live-check` | 26 of 27. Frame rate fails in software rendering, as on `main` |
+| `hands-check` | Not reliable here without a GPU. Served alike, `main` and this branch both got from 7 to 49 of 50 |
+| Real app on Windows, real git repo | 10 screens, no errors, 60 fps in a review |
+| Typecheck, lint, web build | clean |
+
+Checks that find a button by its name were changed with the names. New ones: five files fit at 1283 x 780, nothing moves
+during a review, and a search result says where it is.
+
+### Known gaps
+- `desktop-app-check.mjs` was changed for the new names but not run: it needs Linux.
+- Not checked: a real camera, sound, a screen reader.
+- The demo shares these files, so its next deploy gets them too.

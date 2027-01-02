@@ -65,7 +65,7 @@ async (page) => {
   await prepare(page);
   const st = () => page.evaluate(() => { const { store, rig, hands } = window.__atlas; const s = store.getState(); return { root: s.currentRoot.label, detail: s.detailNode?.label ?? null, hovered: s.hoveredId, phase: s.phase, label: hands.view.label, count: hands.view.hands.length, dist: rig.cameraRig.targetDistance, speed: Math.hypot(rig.cameraRig.velocity.x, rig.cameraRig.velocity.y), held: rig.cameraRig.held, status: hands.useHands.getState(), cursor: hands.view.hands.map((h) => [h.x, h.y]) }; });
 
-  await page.getByRole('button', { name: 'Hands off' }).click();
+  await page.getByRole('button', { name: 'Hands', exact: true }).click();
   const t0 = Date.now(); await page.waitForFunction(() => window.__atlas.hands.useHands.getState().status !== 'starting', null, { timeout: 25000 });
   let s = await st(); check('starts, and asks to calibrate the first time', s.status.status === 'on' && s.status.calibrating === 'open', s.status); out.push(`started in ${Date.now() - t0} ms`);
   if (await page.evaluate(() => __restCamera())) out.push('the model is slow here (no GPU), so the camera stands still after the start');

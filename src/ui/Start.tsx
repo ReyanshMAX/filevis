@@ -7,7 +7,10 @@ import type { Problem } from '../state/shell';
 import { forgetSource, isSameSource, useRecent } from '../state/sources';
 import type { Source } from '../state/sources';
 import { useAtlasStore } from '../state/store';
+import { Icon } from './Icon';
+import { PathText } from './PathText';
 import { SourcePicker } from './SourcePicker';
+import { StartPicture } from './StartPicture';
 import './start.css';
 import { useDialog } from './use-dialog';
 
@@ -28,21 +31,58 @@ export function Start() {
       ref={dialog}
       className={hasScene ? 'start' : 'start first'}
       aria-labelledby="start-title"
-      aria-describedby="start-purpose"
+      aria-describedby={hasScene ? undefined : 'start-purpose'}
     >
-      {open && <Choices close={hasScene ? close : null} />}
+      {open && (hasScene ? <Change close={close} /> : <Welcome />)}
     </dialog>
   );
 }
 
-function Choices({ close }: { close: (() => void) | null }) {
-  const problem = useShell((s) => s.problem);
-  const loading = useAtlasStore((s) => s.status === 'loading');
-  const recent = useRecent((s) => s.sources);
+/** Nothing is open yet: what Atlas is for, and what its colours mean. */
+function Welcome() {
+  return (
+    <div className="welcome">
+      <div>
+        <h2 id="start-title">Atlas</h2>
+        <p id="start-purpose" className="purpose">
+          See where a coding agent is working in your project, then review what it changed
+        </p>
+        {/* The first control gets the focus. */}
+        <ChooseButton primary />
+        <Recent />
+        <Others />
+      </div>
+      <StartPicture />
+    </div>
+  );
+}
+
+/** Something is open. Most often the next folder is one from before, so those come first. */
+function Change({ close }: { close: () => void }) {
+  return (
+    <>
+      <header>
+        <h2 id="start-title">Change folder</h2>
+        <button
+          className="plain square"
+          title="Key: Esc"
+          aria-label="Back to the open folder"
+          onClick={close}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <Recent />
+      <Others>
+        <ChooseButton />
+      </Others>
+    </>
+  );
+}
+
+/** The system's own folder picker. */
+function ChooseButton({ primary = false }: { primary?: boolean }) {
   const [picking, setPicking] = useState(false);
-  const [typing, setTyping] = useState(false);
-  const failed = problem?.source ?? null;
-  const inList = failed !== null && recent.some((s) => isSameSource(s, failed));
 
   async function pick() {
     if (!tauriAdapter || picking) return;
@@ -59,42 +99,58 @@ function Choices({ close }: { close: (() => void) | null }) {
   }
 
   return (
+    <button className={primary ? 'primary' : undefined} onClick={() => void pick()}>
+      Choose a project folder
+    </button>
+  );
+}
+
+function Recent() {
+  const problem = useShell((s) => s.problem);
+  const recent = useRecent((s) => s.sources);
+  const openId = useAtlasStore((s) => (s.breadcrumbs[0]?.root ?? s.currentRoot)?.id);
+  const failed = problem?.source ?? null;
+  if (recent.length === 0) return null;
+
+  return (
+    <section aria-labelledby="start-recent">
+      <h3 id="start-recent">Recent folders</h3>
+      <ul>
+        {recent.map((source) => (
+          <li key={`${source.type} ${source.path}`}>
+            <button title={source.path} onClick={() => void loadFromStart(source)}>
+              <span className="name">{nameOf(source)}</span>
+              {source.type === 'git' && <small>Git history</small>}
+              {source.type === 'filesystem' && source.path === openId && <small>Open now</small>}
+              <span className="where">
+                <PathText path={source.path} />
+              </span>
+            </button>
+            {problem && failed && isSameSource(failed, source) && (
+              <Failure problem={problem}>
+                <button onClick={() => forget(source)}>Remove from this list</button>
+              </Failure>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The other ways in, and what came of the last try. */
+function Others({ children }: { children?: React.ReactNode }) {
+  const problem = useShell((s) => s.problem);
+  const loading = useAtlasStore((s) => s.status === 'loading');
+  const recent = useRecent((s) => s.sources);
+  const [typing, setTyping] = useState(false);
+  const failed = problem?.source ?? null;
+  const inList = failed !== null && recent.some((s) => isSameSource(s, failed));
+
+  return (
     <>
-      <h2 id="start-title">Atlas</h2>
-      <p id="start-purpose" className="purpose">
-        Leave Atlas open while a coding agent works, see where it is working, then review what it
-        changed.
-      </p>
-      {/* The first control gets the focus. */}
-      <button className="choose" onClick={() => void pick()}>
-        Choose a project folder
-      </button>
-
-      {recent.length > 0 && (
-        <section aria-labelledby="start-recent">
-          <h3 id="start-recent">Recent folders</h3>
-          <ul>
-            {recent.map((source) => (
-              <li key={`${source.type} ${source.path}`}>
-                <button title={source.path} onClick={() => void loadFromStart(source)}>
-                  <span>
-                    {nameOf(source)}
-                    {source.type === 'git' && <small> Git history</small>}
-                  </span>
-                  <span className="where">{source.path}</span>
-                </button>
-                {problem && failed && isSameSource(failed, source) && (
-                  <Failure problem={problem}>
-                    <button onClick={() => forget(source)}>Remove from this list</button>
-                  </Failure>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
       <div className="others">
+        {children}
         <button onClick={() => void loadFromStart({ type: 'filesystem', path: '' })}>
           Look around my home folder
         </button>
@@ -107,12 +163,6 @@ function Choices({ close }: { close: (() => void) | null }) {
       <p className="busy" role="status">
         {loading && 'Reading files…'}
       </p>
-
-      {close && (
-        <button className="close" onClick={close} aria-label="Back to the open folder">
-          ×
-        </button>
-      )}
     </>
   );
 }

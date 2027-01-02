@@ -258,6 +258,7 @@ If a design decision arises that isn't covered in the docs, stop. Either ask, or
 - [x] 12.10 — Acceptance in the real desktop app on Linux.
 - [ ] 12.11 — Reyansh approves the desktop version on Windows.
 - [ ] 12.12 — Browser demo. *Only after 12.11.*
+- [x] 12.13 — Panels, bars and start screen redrawn, at Reyansh's request (2027-01-01). Branch `ui-polish`.
 
 **Acceptance:** the list in the design document.
 

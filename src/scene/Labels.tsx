@@ -52,6 +52,7 @@ export function Labels() {
   const gl = useThree((s) => s.gl);
   const pool = useRef<HTMLDivElement[]>([]);
   const leader = useRef<SVGPolylineElement | null>(null);
+  const leaderPoints = useRef('');
   const shown = useRef(new Set<string>());
 
   useEffect(() => {
@@ -71,6 +72,7 @@ export function Labels() {
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
     svg.appendChild(line);
     leader.current = line;
+    leaderPoints.current = '';
     parent.append(layer, svg);
     return () => {
       layer.remove();
@@ -90,13 +92,14 @@ export function Labels() {
     // Leader line: ties the detail panel to its node.
     const anchor = detailNode && spotOf(detailNode);
     const panel = anchor && detailBox();
-    if (anchor && panel) {
-      leader.current?.setAttribute(
-        'points',
-        `${anchor.x},${anchor.y} ${panel.left - 28},${panel.top + 28} ${panel.left},${panel.top + 28}`
-      );
-    } else {
-      leader.current?.removeAttribute('points');
+    const points =
+      anchor && panel
+        ? `${anchor.x.toFixed(1)},${anchor.y.toFixed(1)} ${panel.left - 28},${panel.top + 28} ${panel.left},${panel.top + 28}`
+        : '';
+    // Writing it makes the browser paint the whole area around the line again.
+    if (points !== leaderPoints.current) {
+      leaderPoints.current = points;
+      leader.current?.setAttribute('points', points);
     }
 
     const now = Date.now();

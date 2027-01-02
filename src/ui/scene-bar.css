@@ -1,33 +1,16 @@
+/* As wide as the panels above it. What the first button says changes nothing else's place. */
 .scene-bar {
-  min-width: 0;
-}
-
-.scene-bar button {
-  flex: none;
+  width: var(--side);
 }
 
 .scene-bar .back {
-  flex: 0 1 auto;
-  max-width: 13rem;
+  flex: 1;
+  justify-content: start;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.scene-bar .back span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scene-bar .back[aria-disabled='true'] {
-  cursor: default;
-  border-color: var(--edge);
-  opacity: 0.5;
-}
-
-.scene-bar .glyph {
-  width: 2.2rem;
-  padding-inline: 0;
-  text-align: center;
-}
-
-@media (width < 75rem) {
-  .scene-bar .back {
-    max-width: 10rem;
-  }
 }
